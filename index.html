@@ -822,8 +822,67 @@ const Core = (() => {
     return o;
   }
 
+  // ---------- regular payments ----------
+  // A payee is a regular payment when it has charged at least three times on a steady rhythm. Payments in a
+  // regular category (rent, bills...) may vary in amount; anything else must stay within 15% of its usual
+  // amount, so a weekly food shop doesn't count. A payment that has missed well over one of its turns has stopped.
+  const EVERY = {
+    week: { days: 7, lo: 5, hi: 9, perMonth: 52 / 12, label: 'Weekly' },
+    fortnight: { days: 14, lo: 12, hi: 16, perMonth: 26 / 12, label: 'Every 2 weeks' },
+    month: { days: 30.4, lo: 25, hi: 35, perMonth: 1, months: 1, label: 'Monthly' },
+    quarter: { days: 91, lo: 80, hi: 100, perMonth: 1 / 3, months: 3, label: 'Every 3 months' },
+    year: { days: 365, lo: 350, hi: 380, perMonth: 1 / 12, months: 12, label: 'Yearly' },
+  };
+  const isoAdd = (d, days) => new Date((dayNum(d) + days) * 864e5).toISOString().slice(0, 10);
+  function addMonthsIso(d, n) {
+    const y = +d.slice(0, 4), m = +d.slice(5, 7) - 1 + n, day = +d.slice(8, 10);
+    const yy = y + Math.floor(m / 12), mm = ((m % 12) + 12) % 12;
+    const last = new Date(Date.UTC(yy, mm + 1, 0)).getUTCDate();
+    return `${yy}-${pad(mm + 1)}-${pad(Math.min(day, last))}`;
+  }
+  const nextDate = (d, every) => EVERY[every].months ? addMonthsIso(d, EVERY[every].months) : isoAdd(d, EVERY[every].days);
+  const median = xs => { const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
+  // Which rhythm a list of dates follows, if any: most gaps between them must fit it.
+  function rhythm(dates) {
+    const ds = [...new Set(dates)].sort();
+    if (ds.length < 3) return null;
+    const gaps = ds.slice(1).map((d, i) => dayNum(d) - dayNum(ds[i]));
+    const mid = median(gaps);
+    for (const k in EVERY) {
+      const e = EVERY[k];
+      if (mid < e.lo || mid > e.hi) continue;
+      if (gaps.filter(g => g >= e.lo && g <= e.hi).length >= Math.ceil(gaps.length * 2 / 3)) return k;
+    }
+    return null;
+  }
+  // pays: money out, [{ id, d, v: amount in pounds (positive), n: payee, acct, cat, group }].
+  // newestBy: { account id: date of its newest transaction }. overrides: { key: { on, every } } set by you.
+  // Returns the regular payments, soonest first; ones you turned off come back with off: true.
+  function findRecurring(pays, newestBy = {}, overrides = {}) {
+    const by = {};
+    pays.forEach(p => { const k = payeeWords(p.n) || norm(p.n); if (k) (by[k] = by[k] || []).push(p); });
+    const out = [];
+    for (const key in by) {
+      const ps = by[key].sort((a, b) => a.d < b.d ? -1 : a.d > b.d ? 1 : 0), last = ps[ps.length - 1];
+      const ov = overrides[key] || {};
+      const recent = ps.slice(-3).map(p => p.v), typical = median(recent);
+      const steady = ps.slice(-6).every(p => Math.abs(p.v - typical) <= typical * 0.15);
+      const seen = rhythm(ps.map(p => p.d));
+      let every = seen && (last.group === 'regular' || steady) ? seen : null;
+      if (ov.on === false) { if (every) out.push({ key, off: true, name: last.n, cat: last.cat, every, amount: last.v, count: ps.length }); continue; }
+      if (ov.on === true) every = EVERY[ov.every] ? ov.every : (seen || 'month');
+      if (!every) continue;
+      const next = nextDate(last.d, every), newest = newestBy[last.acct] || last.d;
+      if (ov.on !== true && dayNum(newest) - dayNum(last.d) > EVERY[every].days * 1.6) continue; // stopped
+      const avg = recent.reduce((a, b) => a + b, 0) / recent.length;
+      out.push({ key, name: last.n, cat: last.cat, every, amount: last.v, varies: !steady, perMonth: Math.round(avg * EVERY[every].perMonth * 100) / 100,
+        last: last.d, next, count: ps.length, ids: ps.map(p => p.id), marked: ov.on === true });
+    }
+    return out.sort((a, b) => (a.off ? 1 : 0) - (b.off ? 1 : 0) || ((a.next || '') < (b.next || '') ? -1 : (a.next || '') > (b.next || '') ? 1 : 0));
+  }
+
   return { parseNum, parseDate, parseCSV, analyzeCSV, buildTxns, applyAnchor, dailyClosing, analyzePDF, hashStr,
-    norm, BANK_CATS, STARTER_RULES, prepRules, categorize, pairTransfers, payeeWords, monthTotals };
+    norm, BANK_CATS, STARTER_RULES, prepRules, categorize, pairTransfers, payeeWords, monthTotals, EVERY, rhythm, findRecurring, nextDate };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 </script><script>
@@ -856,7 +915,7 @@ const cardInk = c => LIGHT_CARDS.includes(c) ? '#1D1B2E' : '#FFFFFF';
 // the main app. It keeps its own data on the phone (see SVJ BETA below) and says "Beta" on every screen.
 const BETA = /\/svj-beta(\/|$)/i.test(location.pathname);
 const BETA_TAG = BETA ? '<span class="beta-tag">Beta</span>' : '';
-const APP_VERSION = '2.8.0';
+const APP_VERSION = '2.9.0';
 document.getElementById('app-ver').textContent = `SVJ${BETA ? ' Beta' : ''} v${APP_VERSION}`;
 if (BETA) { document.title = 'SVJ Beta'; $$('#v-update h1, #v-history h1, #v-settings h1').forEach(h => h.insertAdjacentHTML('beforeend', BETA_TAG)); }
 const DEFAULT_BANKS = [
@@ -893,7 +952,7 @@ const DEFAULT_CATS = [
   { id: 'between', name: 'Between my accounts', group: 'out' },
   { id: 'saving', name: 'Savings & investments', group: 'out' },
 ];
-const fresh = () => ({ meta: { v: 2, banks: DEFAULT_BANKS.map(b => ({ ...b })), accounts: DEFAULT_ACCOUNTS.map(a => ({ ...a })), cats: DEFAULT_CATS.map(c => ({ ...c })), rules: [], dkkRate: 0.1147, rateDate: '2026-10-04', rateAuto: true, name: '', since: today(), imports: [] }, bal: {}, tx: {}, tr: {} });
+const fresh = () => ({ meta: { v: 2, banks: DEFAULT_BANKS.map(b => ({ ...b })), accounts: DEFAULT_ACCOUNTS.map(a => ({ ...a })), cats: DEFAULT_CATS.map(c => ({ ...c })), rules: [], regular: {}, dkkRate: 0.1147, rateDate: '2026-10-04', rateAuto: true, name: '', since: today(), imports: [] }, bal: {}, tx: {}, tr: {} });
 // v1 had a flat list of accounts: give each one a bank, keeping account ids so history stays attached.
 const NAMED_COLORS = { chase: '#0F7C6E', monzo: '#1D1B2E', 'uk bank 3': '#E8B23A', 'danish bank': '#D9534F', 'trading 212': '#3B3FB6' };
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -916,6 +975,8 @@ function migrate(st) {
   if (!Array.isArray(m.cats)) { m.cats = DEFAULT_CATS.map(c => ({ ...c })); st._dirty = true; }
   else DEFAULT_CATS.forEach(c => { if (!m.cats.some(x => x.id === c.id)) { m.cats.push({ ...c }); st._dirty = true; } });
   if (!Array.isArray(m.rules)) { m.rules = []; st._dirty = true; }
+  // v2.9: payments you marked as regular, or not ({ payee key: { on, every } }).
+  if (!m.regular || typeof m.regular !== 'object' || Array.isArray(m.regular)) { m.regular = {}; st._dirty = true; }
   if (m.banks && m.accounts.every(a => a.bank)) { if (giveColors(m)) st._dirty = true; return st; }
   m.banks = m.banks || [];
   const known = { chase: ['Chase', 'Current account'], monzo: ['Monzo', 'Current account'], uk3: ['UK bank 3', 'Account'], dk: ['Danish bank', 'Account'], isa: ['Trading 212', 'Stocks & Shares ISA'] };
@@ -1688,7 +1749,7 @@ const amtText = (v, cur) => (v > 0 ? '+' : v < 0 ? '−' : '') + money(Math.abs(
 const CHEVRON_L = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
 const CHEVRON_R = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
 const SP_FILTERS = [['all', 'All'], ['spend', 'Spending'], ['in', 'Money in'], ['moved', 'Transfers'], ['sort', 'To sort']];
-ui.spMonth = null; ui.spFilter = 'all'; ui.spAll = false;
+ui.spMonth = null; ui.spFilter = 'all'; ui.spAll = false; ui.spCommute = false;
 
 // The month's rows with their category, plus the totals.
 function monthData(cl, ym, upToDay) {
@@ -1710,6 +1771,43 @@ function whyText(t, r) {
     case 'pair': { const o = allTx().find(x => x.id === r.with); return o ? `Matches ${amtText(o.a, acctById(o.acct)?.cur)} in ${esc(fullName(acctById(o.acct)))} on ${fmtDate(o.d)}` : 'Money between your own accounts'; }
     default: return 'No rule or bank category fits this yet';
   }
+}
+// Regular payments, from every imported payment out except transfers, savings and the commute.
+const regKey = n => Core.payeeWords(n) || Core.norm(n);
+function regularPayments(cl) {
+  const newestBy = {};
+  cl.list.forEach(t => { if (!newestBy[t.acct] || t.d > newestBy[t.acct]) newestBy[t.acct] = t.d; });
+  const pays = cl.list.filter(t => t.a < 0 && acctById(t.acct))
+    .map(t => { const r = cl.res[t.id], c = catById(r.cat); return { id: t.id, d: t.d, v: -inGBP(t), n: t.n, acct: t.acct, cat: c ? r.cat : '', group: c ? c.group : '' }; })
+    .filter(p => p.group !== 'out' && p.cat !== 'commute');
+  return Core.findRecurring(pays, newestBy, S.meta.regular || {});
+}
+// The commute: a weekly average over the last four weeks of statements, and the month's total.
+function commuteSummary(cl, rows) {
+  const com = cl.list.filter(t => cl.res[t.id].cat === 'commute' && acctById(t.acct));
+  if (!com.length) return null;
+  const newest = com.reduce((m, t) => t.d > m ? t.d : m, ''), oldest = com.reduce((m, t) => t.d < m ? t.d : m, newest);
+  const from = addDays(newest, -27), span = Math.min(28, dayDiff(oldest, newest) + 1);
+  const weekly = -com.filter(t => t.d >= from).reduce((s, t) => s + inGBP(t), 0) / Math.max(1, span / 7);
+  const month = rows.filter(t => t.cat === 'commute');
+  return { weekly: Math.round(weekly * 100) / 100, monthTotal: Math.round(-month.reduce((s, t) => s + t.v, 0) * 100) / 100, days: new Set(month.map(t => t.d)).size };
+}
+function openRegular(r, cl) {
+  const ps = cl.list.filter(t => r.ids.includes(t.id)).sort((a, b) => a.d < b.d ? 1 : -1).slice(0, 6);
+  openSheet(`<h2 id="sheet-title">${esc(r.name)}</h2>
+    <p class="muted" style="margin:2px 0 0;font-weight:600">${esc(r.cat ? catName(r.cat) : 'To sort')} · about ${GBP.format(r.perMonth)} a month</p>
+    <div class="why">${r.marked ? 'You marked this as a regular payment.' : `Spotted from ${r.count} payments on a steady rhythm.`} The next one is due around <b>${fmtDate(r.next, true)}</b>.</div>
+    <label class="lbl" for="rg-every">How often</label>
+    <select class="inp" id="rg-every">${Object.entries(Core.EVERY).map(([k, e]) => `<option value="${k}" ${k === r.every ? 'selected' : ''}>${e.label}</option>`).join('')}</select>
+    <h3 class="grp">Latest payments</h3>
+    ${ps.map(t => `<div class="hist-row"><span class="d">${fmtDate(t.d, true)}<small>${esc(fullName(acctById(t.acct)))}</small></span><b>${money(-t.a, acctById(t.acct)?.cur)}</b><span></span></div>`).join('')}
+    <div class="actions"><button class="btn ghost" id="rg-off">Not regular</button><button class="btn" id="rg-save">Save</button></div>`);
+  $('#rg-off').onclick = () => { S.meta.regular[r.key] = { on: false }; saveMeta(); closeSheet(); toast(`${r.name} isn’t counted as regular now`); renderSpending(); };
+  $('#rg-save').onclick = () => {
+    const e = $('#rg-every').value;
+    if (e !== r.every) { S.meta.regular[r.key] = { on: true, every: e }; saveMeta(); toast('Saved'); }
+    closeSheet(); renderSpending();
+  };
 }
 function renderSpending() {
   const el = $('#v-spending');
@@ -1751,14 +1849,31 @@ function renderSpending() {
   }).join('');
   const sortRow = tot.toSortN ? `<h3 class="grp">Not sorted yet</h3><button class="catrow sort" data-spcat="" aria-pressed="${ui.spFilter === 'sort'}"><span class="cn">To sort<small>${tot.toSortN}</small></span><b>${GBP.format(tot.toSort)}</b>${bar(tot.toSort)}</button>` : '';
 
-  // Transactions, newest first, grouped by day.
+  // Regular payments: only on the latest month, as they describe what goes out now.
+  const regs = ym === last ? regularPayments(cl) : [];
+  const regOn = regs.filter(r => !r.off), regOff = regs.filter(r => r.off);
+  const com = ym === last ? commuteSummary(cl, rows) : null;
+  const perMonth = regOn.reduce((s, r) => s + r.perMonth, 0) + (com ? com.weekly * 52 / 12 : 0);
+  const regCard = ym !== last ? '' : `<div class="card">
+      <div class="rowhead" style="margin-bottom:0"><h2>Regular payments</h2>${regOn.length || com ? `<span class="muted" style="font-size:.86rem;font-weight:700">about ${GBP0.format(perMonth)} a month</span>` : ''}</div>
+      <p class="sub">Payments that go out on a steady rhythm. Tap one to change it.</p>
+      ${regOn.map(r => `<button class="txrow" data-reg="${esc(r.key)}"><span class="nm"><b>${esc(r.name)}</b><small>${r.cat ? esc(catName(r.cat)) : '<span class="tosort">To sort</span>'} · ${Core.EVERY[r.every].label}${r.varies ? ', varies' : ''} · next ${fmtDate(r.next, r.next.slice(0, 4) !== ym.slice(0, 4))}</small></span><span class="amt">${GBP.format(r.amount)}</span></button>`).join('')}
+      ${com ? `<button class="txrow" data-spcat="commute"><span class="nm"><b>${esc(catName('commute'))}</b><small>About ${GBP.format(com.weekly)} a week · ${com.days} day${com.days === 1 ? '' : 's'} this month</small></span><span class="amt">${GBP.format(com.monthTotal)}</span></button>` : ''}
+      ${!regOn.length && !com ? '<p class="muted" style="margin:0">None spotted yet. A payment shows up here once the same payee has charged you three times on a steady rhythm. You can also mark one yourself by tapping it in the list below.</p>' : ''}
+      ${regOff.length ? `<details style="margin-top:8px"><summary class="linkbtn" style="cursor:pointer">Not regular (${regOff.length})</summary>${regOff.map(r => `<div class="hist-row"><span class="d">${esc(r.name)}<small>${Core.EVERY[r.every].label}, ${GBP.format(r.amount)}</small></span><span></span><button class="btn ghost small" data-regon="${esc(r.key)}">Make regular</button></div>`).join('')}</details>` : ''}
+    </div>`;
+
+  // Transactions, newest first, grouped by day. Commute payments fold into one line unless opened.
   const f = ui.spFilter;
   const keep = t => f === 'all' ? true : f === 'spend' ? (t.group === 'regular' || t.group === 'everyday' || !t.cat)
     : f === 'in' ? t.cat === 'income' : f === 'moved' ? (t.group === 'out' && t.cat !== 'income') : f === 'sort' ? !t.cat : f === 'cat:' + t.cat;
   const shown = rows.filter(keep).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (a.t || '') < (b.t || '') ? 1 : (a.t || '') > (b.t || '') ? -1 : 0);
-  const limit = ui.spAll ? shown.length : 60;
+  const comRows = shown.filter(t => t.cat === 'commute'), foldable = (f === 'all' || f === 'spend') && comRows.length >= 3;
+  const listRows = foldable && !ui.spCommute ? shown.filter(t => t.cat !== 'commute') : shown;
+  const comHead = foldable ? `<button class="txrow" data-commute aria-expanded="${ui.spCommute}"><span class="nm"><b>${esc(catName('commute'))}</b><small>${comRows.length} payments this month · ${ui.spCommute ? 'tap to fold them' : 'tap to show each'}</small></span><span class="amt">${amtText(Math.round(comRows.reduce((s, t) => s + t.v, 0) * 100) / 100)}</span></button>` : '';
+  const limit = ui.spAll ? listRows.length : 60;
   let lastDay = '';
-  const list = shown.slice(0, limit).map(t => {
+  const list = comHead + listRows.slice(0, limit).map(t => {
     const a = acctById(t.acct), day = t.d !== lastDay ? `<h3 class="daygrp">${dowShort(t.d)} ${fmtDate(t.d)}</h3>` : '';
     lastDay = t.d;
     return `${day}<button class="txrow" data-sptx="${esc(t.id)}"><span class="nm"><b>${esc(t.n || 'No description')}</b><small>${t.cat ? esc(catName(t.cat)) : '<span class="tosort">To sort</span>'} · ${esc(bankById(a.bank)?.name || fullName(a))}</small></span><span class="amt ${t.a > 0 ? 'in' : ''}">${amtText(t.a, a.cur)}</span></button>`;
@@ -1780,6 +1895,7 @@ function renderSpending() {
       </div>
       ${partial ? `<p class="muted small">Statements imported up to ${fmtDate(newest)}.</p>` : ''}
     </div>
+    ${regCard}
     <div class="card">
       <h2>Where it went</h2>
       <p class="sub">Tap a category to see its transactions.</p>
@@ -1789,7 +1905,7 @@ function renderSpending() {
       <div class="rowhead" style="margin-bottom:6px"><h2>Transactions</h2><span class="muted" style="font-size:.84rem;font-weight:600">${shown.length} of ${rows.length}</span></div>
       <div class="chips" role="group" aria-label="Show">${chips}</div>
       ${list || '<p class="muted" style="margin:8px 0 4px">Nothing here this month.</p>'}
-      ${shown.length > limit ? `<button class="btn ghost small" data-spall style="margin-top:12px">Show all ${shown.length}</button>` : ''}
+      ${listRows.length > limit ? `<button class="btn ghost small" data-spall style="margin-top:12px">Show all ${listRows.length}</button>` : ''}
       <p class="muted small">Tap a transaction to move it to another category.</p>
     </div>`;
   $$('[data-mon]', el).forEach(b => b.onclick = () => { ui.spMonth = addMonths(ym, +b.dataset.mon); ui.spAll = false; renderSpending(); });
@@ -1801,6 +1917,9 @@ function renderSpending() {
   });
   const all = $('[data-spall]', el); if (all) all.onclick = () => { ui.spAll = true; renderSpending(); };
   $$('[data-sptx]', el).forEach(b => b.onclick = () => openCatPicker(rows.find(t => t.id === b.dataset.sptx)));
+  const fold = $('[data-commute]', el); if (fold) fold.onclick = () => { ui.spCommute = !ui.spCommute; renderSpending(); };
+  $$('[data-reg]', el).forEach(b => b.onclick = () => openRegular(regOn.find(r => r.key === b.dataset.reg), cl));
+  $$('[data-regon]', el).forEach(b => b.onclick = () => { delete S.meta.regular[b.dataset.regon]; saveMeta(); toast('Counted as regular again'); renderSpending(); });
 }
 
 // Move one transaction to another category, optionally for every payment to this payee (a rule).
@@ -1809,6 +1928,9 @@ function openCatPicker(t) {
   const a = acctById(t.acct);
   let pick = t.cat;
   const words = Core.payeeWords(t.n) || Core.norm(t.n).slice(0, 40);
+  // Money out to a payee can be marked as a regular payment (or not), whatever its category.
+  const key = regKey(t.n), canReg = t.a < 0 && !!key && t.group !== 'out' && t.cat !== 'commute';
+  const isReg = canReg && regularPayments(classify()).some(r => r.key === key && !r.off);
   const opts = CAT_GROUPS.map(([g, label]) => `<h3 class="grp">${label}</h3><div class="opts">${cats().filter(c => c.group === g).map(c => `<button type="button" data-pick="${c.id}" aria-pressed="${c.id === pick}">${esc(c.name)}</button>`).join('')}</div>`).join('');
   openSheet(`<h2 id="sheet-title">${esc(t.n || 'No description')}</h2>
     <p class="muted" style="margin:2px 0 0;font-weight:600">${amtText(t.a, a.cur)} · ${fmtDate(t.d, true)} · ${esc(fullName(a))}</p>
@@ -1816,6 +1938,7 @@ function openCatPicker(t) {
     <div class="catpick" role="group" aria-label="Category">${opts}</div>
     ${words ? `<label class="tick" style="border-top:0"><input type="checkbox" id="cp-always"><span>Always for this payee<small>Saves a rule, so future payments go here too</small></span><span></span></label>
     <div id="cp-words-wrap" hidden><label class="lbl" for="cp-words" style="margin-top:2px">Payee includes</label><input class="inp" id="cp-words" maxlength="40" value="${esc(words)}" autocomplete="off" autocapitalize="characters"></div>` : ''}
+    ${canReg ? `<label class="tick"><input type="checkbox" id="cp-reg" ${isReg ? 'checked' : ''}><span>Regular payment<small>Goes out on a steady rhythm, like a bill or subscription</small></span><span></span></label>` : ''}
     <div class="actions"><button class="btn ghost" id="cp-cancel">Cancel</button><button class="btn" id="cp-save">Save</button></div>
     ${t.k ? '<button class="linkbtn" id="cp-auto" style="margin-top:6px">Let the app choose again</button>' : ''}`);
   $$('[data-pick]').forEach(b => b.onclick = () => { pick = b.dataset.pick; $$('[data-pick]').forEach(x => x.setAttribute('aria-pressed', x.dataset.pick === pick)); });
@@ -1827,6 +1950,9 @@ function openCatPicker(t) {
     const always = al && al.checked, has = always ? $('#cp-words').value.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
     if (always && !Core.norm(has)) { toast('Type a word from the payee'); return; }
     const x = rec(); if (!x) { closeSheet(); return; }
+    const rg = $('#cp-reg'), regNow = rg ? rg.checked : isReg, regChanged = regNow !== isReg;
+    if (regChanged) { S.meta.regular[key] = { on: regNow }; saveMeta(); }
+    const regMsg = regChanged ? (regNow ? 'Marked as a regular payment' : 'Not counted as regular now') : '';
     let msg;
     if (always) {
       let rule = S.meta.rules.find(r => r.by === 'you' && Core.norm(r.has) === Core.norm(has));
@@ -1835,13 +1961,12 @@ function openCatPicker(t) {
       if (Core.prepRules([rule])[0].re.test(Core.norm(t.n))) delete x.k; else x.k = pick;
       saveMeta(); saveTx(t.key);
       const cl = classify(), n = cl.list.filter(y => cl.res[y.id].rid === rule.id).length;
-      msg = `Rule saved: ${n} transaction${n === 1 ? '' : 's'} in ${catName(pick)}`;
-    } else {
-      if (pick === t.cat && !t.k) { closeSheet(); return; }
+      msg = `Rule saved: ${n} transaction${n === 1 ? '' : 's'} in ${catName(pick)}` + (regMsg ? `. ${regMsg}` : '');
+    } else if (pick !== t.cat) {
       x.k = pick; saveTx(t.key);
-      msg = `Moved to ${catName(pick)}`;
-    }
-    closeSheet(); toast(msg); renderSpending();
+      msg = `Moved to ${catName(pick)}` + (regMsg ? `. ${regMsg}` : '');
+    } else msg = regMsg;
+    closeSheet(); if (msg) { toast(msg); renderSpending(); }
   };
   const auto = $('#cp-auto'); if (auto) auto.onclick = () => { const x = rec(); if (x) { delete x.k; saveTx(t.key); } closeSheet(); toast('The app chooses this one again'); renderSpending(); };
 }
