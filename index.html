@@ -240,7 +240,7 @@ h3.grp{font-size:.8rem;font-weight:800;text-transform:uppercase;letter-spacing:.
 .rule-row b.rule{font-weight:800}
 
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-radius:26px 26px 0 0;padding-bottom:env(safe-area-inset-bottom,0px);z-index:20;box-shadow:0 -4px 20px rgba(29,27,46,.08)}
-nav.tabs .in{max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr)}
+nav.tabs .in{max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(5,1fr)}
 nav.tabs button{border:0;background:none;padding:8px 4px 10px;display:flex;flex-direction:column;align-items:center;gap:3px;font-size:.72rem;font-weight:700;color:var(--muted);min-height:62px}
 nav.tabs button span.ic{display:grid;place-items:center;width:52px;height:30px;border-radius:999px}
 nav.tabs button svg{width:22px;height:22px}
@@ -261,6 +261,38 @@ nav.tabs button[aria-current="page"] span.ic{background:var(--accent);color:var(
 .toast.top{bottom:auto;top:calc(14px + env(safe-area-inset-top,0px))}
 .muted{color:var(--muted)}
 .page-h{padding:8px 6px 14px}
+/* Spending */
+.monthnav{display:flex;align-items:center;gap:4px}
+.monthnav span{font-weight:800;font-size:.95rem;min-width:78px;text-align:center}
+.monthnav .iconbtn{background:var(--surface);color:var(--ink);width:44px;height:44px}
+.monthnav .iconbtn:disabled{opacity:.35;cursor:default}
+.hero .kvs{margin-top:14px}
+button.pill{border:0;font:inherit;font-weight:700;font-size:.88rem;cursor:pointer}
+.pill.warn{background:var(--brass-soft);color:var(--brass)}
+.catrow{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:6px 12px;align-items:baseline;width:100%;padding:10px 0 12px;border-top:1px solid var(--line);cursor:pointer}
+h3.grp + .catrow{border-top:0}
+.catrow:focus-visible{outline:2.5px solid var(--ink);outline-offset:2px;border-radius:12px}
+.catrow .cn{font-weight:700;font-size:.96rem;min-width:0}
+.catrow .cn small{font-weight:600;color:var(--muted);font-size:.78rem;margin-left:6px}
+.catrow b{font-weight:800;font-size:.98rem}
+.catrow .bar{grid-column:1/-1;height:8px;border-radius:999px;background:var(--sunk);overflow:hidden}
+.catrow .bar i{display:block;height:100%;min-width:4px;border-radius:999px;background:var(--ink)}
+.catrow.sort .bar i{background:var(--brass)}
+.catrow[aria-pressed="true"] .cn{text-decoration:underline;text-decoration-color:var(--accent);text-decoration-thickness:3px;text-underline-offset:4px}
+.daygrp{font-size:.76rem;font-weight:800;color:var(--muted);letter-spacing:.05em;text-transform:uppercase;margin:16px 0 0}
+.txrow{all:unset;box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;width:100%;padding:10px 0;border-top:1px solid var(--line);cursor:pointer}
+.daygrp + .txrow{border-top:0}
+.txrow:focus-visible{outline:2.5px solid var(--ink);outline-offset:2px;border-radius:12px}
+.txrow .nm b{font-size:.95rem;font-weight:700;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.txrow .nm small .tosort{color:var(--brass);font-weight:800}
+.txrow .amt{font-weight:800;text-align:right;white-space:nowrap}
+.txrow .amt.in{color:var(--up)}
+.catpick{margin:4px 0 6px}
+.catpick h3.grp{margin:12px 0 6px}
+.catpick .opts{display:flex;flex-wrap:wrap;gap:8px}
+.catpick button{border:1.5px solid var(--line2);background:transparent;border-radius:999px;min-height:42px;padding:0 14px;font-weight:700;font-size:.88rem;color:var(--ink)}
+.catpick button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.why{font-size:.84rem;color:var(--muted);background:var(--sunk);border-radius:var(--radius-sm);padding:9px 12px;margin:10px 0 4px}
 .page-h h1{font-size:1.32rem;font-weight:800;margin:0;letter-spacing:-.02em}
 </style>
 </head>
@@ -268,6 +300,9 @@ nav.tabs button[aria-current="page"] span.ic{background:var(--accent);color:var(
 <div class="wrap">
   <!-- OVERVIEW -->
   <section class="view on" id="v-overview" aria-label="Overview"></section>
+
+  <!-- SPENDING -->
+  <section class="view" id="v-spending" aria-label="Spending"></section>
 
   <!-- UPDATE -->
   <section class="view" id="v-update" aria-label="Update balances">
@@ -329,7 +364,7 @@ nav.tabs button[aria-current="page"] span.ic{background:var(--accent);color:var(
     </div>
     <div class="card">
       <h2>Spending categories</h2>
-      <p class="sub">Every transaction from your imported statements goes into one of these. A Spending tab to see them month by month comes next.</p>
+      <p class="sub">Every transaction from your imported statements goes into one of these. See them month by month on the Spending tab.</p>
       <div id="s-cat-sum"></div>
       <div id="s-cats"></div>
       <button class="btn ghost small" id="s-cat-add" style="margin-top:12px">Add a category</button>
@@ -372,6 +407,7 @@ nav.tabs button[aria-current="page"] span.ic{background:var(--accent);color:var(
 
 <nav class="tabs" aria-label="Sections"><div class="in">
   <button data-tab="overview" aria-current="page"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l5-5 4 3 8-8"/><path d="M15 7h5v5"/></svg></span>Overview</button>
+  <button data-tab="spending"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-9-9v9z"/><path d="M15 3.6A9 9 0 0 1 20.4 9H15z"/></svg></span>Spending</button>
   <button data-tab="update"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg></span>Update</button>
   <button data-tab="history"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h16M4 12h16M4 18h10"/></svg></span>History</button>
   <button data-tab="settings"><span class="ic"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></span>Settings</button>
@@ -769,8 +805,25 @@ const Core = (() => {
     return (w[1] && w[1].length > 1 ? w.slice(0, 2) : w.slice(0, 1)).join(' ');
   }
 
+  // Totals for one month. rows: [{ v: amount in pounds, cat, group }]; group is the category's group
+  // ('regular', 'everyday' or 'out') and cat '' means not sorted yet. Spending comes out as a positive number,
+  // and a refund in a category takes it off that category. Money not sorted yet counts as spending.
+  function monthTotals(rows) {
+    const r2 = v => Math.round(v * 100) / 100;
+    const o = { spent: 0, income: 0, saved: 0, toSort: 0, toSortN: 0, byCat: {}, nByCat: {} };
+    rows.forEach(r => {
+      if (!r.cat) { o.toSort -= r.v; o.toSortN++; return; }
+      if (r.group === 'out') { if (r.cat === 'income') o.income += r.v; else if (r.cat === 'saving') o.saved -= r.v; return; }
+      o.byCat[r.cat] = (o.byCat[r.cat] || 0) - r.v; o.nByCat[r.cat] = (o.nByCat[r.cat] || 0) + 1;
+    });
+    for (const k in o.byCat) o.byCat[k] = r2(o.byCat[k]);
+    o.spent = r2(Object.values(o.byCat).reduce((a, b) => a + b, 0) + o.toSort);
+    o.income = r2(o.income); o.saved = r2(o.saved); o.toSort = r2(o.toSort);
+    return o;
+  }
+
   return { parseNum, parseDate, parseCSV, analyzeCSV, buildTxns, applyAnchor, dailyClosing, analyzePDF, hashStr,
-    norm, BANK_CATS, STARTER_RULES, prepRules, categorize, pairTransfers, payeeWords };
+    norm, BANK_CATS, STARTER_RULES, prepRules, categorize, pairTransfers, payeeWords, monthTotals };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 </script><script>
@@ -803,7 +856,7 @@ const cardInk = c => LIGHT_CARDS.includes(c) ? '#1D1B2E' : '#FFFFFF';
 // the main app. It keeps its own data on the phone (see SVJ BETA below) and says "Beta" on every screen.
 const BETA = /\/svj-beta(\/|$)/i.test(location.pathname);
 const BETA_TAG = BETA ? '<span class="beta-tag">Beta</span>' : '';
-const APP_VERSION = '2.7.0';
+const APP_VERSION = '2.8.0';
 document.getElementById('app-ver').textContent = `SVJ${BETA ? ' Beta' : ''} v${APP_VERSION}`;
 if (BETA) { document.title = 'SVJ Beta'; $$('#v-update h1, #v-history h1, #v-settings h1').forEach(h => h.insertAdjacentHTML('beforeend', BETA_TAG)); }
 const DEFAULT_BANKS = [
@@ -1577,7 +1630,7 @@ function allTx() {
   const out = [];
   for (const key in S.tx) {
     const acct = key.slice(0, -8);
-    for (const id in S.tx[key]) { const t = S.tx[key][id]; out.push({ id, acct, d: t.d, a: t.a, n: t.n, c: t.c, y: t.y, k: t.k }); }
+    for (const id in S.tx[key]) { const t = S.tx[key][id]; out.push({ id, acct, key, d: t.d, t: t.t, a: t.a, n: t.n, c: t.c, y: t.y, k: t.k }); }
   }
   return out;
 }
@@ -1620,6 +1673,177 @@ function sortCounts(cl, ids) {
   const c = { all: 0, sorted: 0, none: 0, between: 0 };
   ids.forEach(id => { const r = cl.res[id]; if (!r) return; c.all++; if (r.cat) c.sorted++; else c.none++; if (r.cat === 'between') c.between++; });
   return c;
+}
+
+// ---------- SPENDING ----------
+// One calendar month at a time, from imported transactions: money in against spending, where it went by
+// category, and every transaction, each of which can be moved to another category.
+const MONTH_NAMES = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+const monthName = ym => MONTH_NAMES[+ym.slice(5, 7) - 1];
+const monthLabel = ym => `${MON[+ym.slice(5, 7) - 1]} ${ym.slice(0, 4)}`;
+const addMonths = (ym, n) => { const i = +ym.slice(0, 4) * 12 + (+ym.slice(5, 7) - 1) + n; return `${Math.floor(i / 12)}-${pad(i % 12 + 1)}`; };
+const daysInMonth = ym => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+const inGBP = t => { const a = acctById(t.acct); return a && a.cur !== 'GBP' ? t.a * (S.meta.dkkRate || 0) : t.a; };
+const amtText = (v, cur) => (v > 0 ? '+' : v < 0 ? '−' : '') + money(Math.abs(v), cur);
+const CHEVRON_L = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>';
+const CHEVRON_R = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>';
+const SP_FILTERS = [['all', 'All'], ['spend', 'Spending'], ['in', 'Money in'], ['moved', 'Transfers'], ['sort', 'To sort']];
+ui.spMonth = null; ui.spFilter = 'all'; ui.spAll = false;
+
+// The month's rows with their category, plus the totals.
+function monthData(cl, ym, upToDay) {
+  const rows = cl.list.filter(t => t.d.slice(0, 7) === ym && acctById(t.acct) && (!upToDay || +t.d.slice(8, 10) <= upToDay))
+    .map(t => { const r = cl.res[t.id], c = catById(r.cat); return { ...t, r, cat: c ? r.cat : '', group: c ? c.group : '', v: inGBP(t) }; });
+  return { rows, tot: Core.monthTotals(rows) };
+}
+function whyText(t, r) {
+  const q = s => `“${esc(s)}”`;
+  switch (r.by) {
+    case 'you': return r.rule ? `Your rule ${q(r.rule)}` : 'You picked this category for this transaction';
+    case 'claude': return `Claude’s rule ${q(r.rule)}`;
+    case 'app': return `Built-in rule ${q(r.rule)}`;
+    case 'bank': return `Monzo’s category ${q(t.c)}`;
+    case 'in': return 'Money coming in counts as income';
+    case 'pot': return 'A Monzo pot transfer';
+    case 'invest': return 'Recorded as money moved to investments';
+    case 'own': return 'The payee is one of your own banks or accounts';
+    case 'pair': { const o = allTx().find(x => x.id === r.with); return o ? `Matches ${amtText(o.a, acctById(o.acct)?.cur)} in ${esc(fullName(acctById(o.acct)))} on ${fmtDate(o.d)}` : 'Money between your own accounts'; }
+    default: return 'No rule or bank category fits this yet';
+  }
+}
+function renderSpending() {
+  const el = $('#v-spending');
+  const cl = classify();
+  const months = [...new Set(cl.list.filter(t => acctById(t.acct)).map(t => t.d.slice(0, 7)))].sort();
+  const head = nav => `<header class="topbar"><h1>Spending${BETA_TAG}</h1>${nav || ''}</header>`;
+  if (!months.length) {
+    el.innerHTML = `${head()}<div class="card empty"><h2>Nothing to show yet</h2>
+      <p>Import a Monzo or Chase statement and you’ll see where your money goes, month by month.</p>
+      <button class="btn" data-go="update">Import a statement</button></div>`;
+    $('[data-go]', el).onclick = () => go('update');
+    return;
+  }
+  const first = months[0], last = months[months.length - 1];
+  if (!ui.spMonth || ui.spMonth < first || ui.spMonth > last) ui.spMonth = last;
+  const ym = ui.spMonth, prev = addMonths(ym, -1);
+  const { rows, tot } = monthData(cl, ym);
+  // A month is "so far" while the newest imported transaction falls inside it, before its last day.
+  const newest = cl.list.reduce((m, t) => t.d > m ? t.d : m, '');
+  const partial = newest.slice(0, 7) === ym && +newest.slice(8, 10) < daysInMonth(ym);
+  const cutoff = partial ? +newest.slice(8, 10) : 0;
+  const prevTot = months.includes(prev) ? monthData(cl, prev, cutoff).tot : null;
+  const whole = Math.trunc(tot.spent), pence = Math.abs(tot.spent - whole).toFixed(2).slice(1);
+  let cmp = '';
+  if (prevTot) {
+    const d = Math.round((tot.spent - prevTot.spent) * 100) / 100, than = partial ? `than this point in ${monthName(prev)}` : `than ${monthName(prev)}`;
+    cmp = Math.abs(d) < 1 ? `<span class="pill">Same as ${monthName(prev)}</span>` : `<span class="pill ${d < 0 ? 'acc' : 'neg'}">${GBP0.format(Math.abs(d))} ${d < 0 ? 'less' : 'more'} ${than}</span>`;
+  }
+  const left = Math.round((tot.income - tot.spent) * 100) / 100;
+
+  // Where it went: one bar per category with money in it, regular first.
+  const spendCats = cats().filter(c => c.group !== 'out' && tot.byCat[c.id]);
+  const max = Math.max(1, ...spendCats.map(c => Math.abs(tot.byCat[c.id])), tot.toSort);
+  const bar = v => `<span class="bar"><i style="width:${Math.max(0, Math.min(100, v / max * 100)).toFixed(1)}%"></i></span>`;
+  const catRow = c => `<button class="catrow" data-spcat="${c.id}" aria-pressed="${ui.spFilter === 'cat:' + c.id}"><span class="cn">${esc(c.name)}<small>${tot.nByCat[c.id]}</small></span><b>${tot.byCat[c.id] < 0 ? '+' : ''}${GBP.format(Math.abs(tot.byCat[c.id]))}</b>${bar(tot.byCat[c.id])}</button>`;
+  const groups = CAT_GROUPS.filter(([g]) => g !== 'out').map(([g, label]) => {
+    const list = spendCats.filter(c => c.group === g).sort((a, b) => tot.byCat[b.id] - tot.byCat[a.id]);
+    return list.length ? `<h3 class="grp">${label}</h3>${list.map(catRow).join('')}` : '';
+  }).join('');
+  const sortRow = tot.toSortN ? `<h3 class="grp">Not sorted yet</h3><button class="catrow sort" data-spcat="" aria-pressed="${ui.spFilter === 'sort'}"><span class="cn">To sort<small>${tot.toSortN}</small></span><b>${GBP.format(tot.toSort)}</b>${bar(tot.toSort)}</button>` : '';
+
+  // Transactions, newest first, grouped by day.
+  const f = ui.spFilter;
+  const keep = t => f === 'all' ? true : f === 'spend' ? (t.group === 'regular' || t.group === 'everyday' || !t.cat)
+    : f === 'in' ? t.cat === 'income' : f === 'moved' ? (t.group === 'out' && t.cat !== 'income') : f === 'sort' ? !t.cat : f === 'cat:' + t.cat;
+  const shown = rows.filter(keep).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : (a.t || '') < (b.t || '') ? 1 : (a.t || '') > (b.t || '') ? -1 : 0);
+  const limit = ui.spAll ? shown.length : 60;
+  let lastDay = '';
+  const list = shown.slice(0, limit).map(t => {
+    const a = acctById(t.acct), day = t.d !== lastDay ? `<h3 class="daygrp">${dowShort(t.d)} ${fmtDate(t.d)}</h3>` : '';
+    lastDay = t.d;
+    return `${day}<button class="txrow" data-sptx="${esc(t.id)}"><span class="nm"><b>${esc(t.n || 'No description')}</b><small>${t.cat ? esc(catName(t.cat)) : '<span class="tosort">To sort</span>'} · ${esc(bankById(a.bank)?.name || fullName(a))}</small></span><span class="amt ${t.a > 0 ? 'in' : ''}">${amtText(t.a, a.cur)}</span></button>`;
+  }).join('');
+  const fname = f.startsWith('cat:') ? catName(f.slice(4)) : '';
+  const chips = SP_FILTERS.map(([k, l]) => `<button data-spf="${k}" aria-pressed="${f === k}">${l}${k === 'sort' && tot.toSortN ? ` (${tot.toSortN})` : ''}</button>`).join('')
+    + (fname ? `<button data-spf="all" aria-pressed="true" aria-label="Showing ${esc(fname)}. Tap to show all">${esc(fname)} ×</button>` : '');
+
+  el.innerHTML = `${head(`<div class="monthnav"><button class="iconbtn" data-mon="-1" aria-label="Previous month" ${ym <= first ? 'disabled' : ''}>${CHEVRON_L}</button><span>${monthLabel(ym)}</span><button class="iconbtn" data-mon="1" aria-label="Next month" ${ym >= last ? 'disabled' : ''}>${CHEVRON_R}</button></div>`)}
+    <div class="card hero">
+      <p class="label">Spent in ${monthName(ym)}${partial ? ' so far' : ''}</p>
+      <p class="big">${tot.spent < 0 ? '−' : ''}${GBP0.format(Math.abs(whole))}<small>${pence}</small></p>
+      <div class="pills">${cmp}${tot.toSortN ? `<button class="pill warn" data-spf="sort">${tot.toSortN} to sort</button>` : ''}</div>
+      <div class="kvs">
+        <div class="kv"><span>Money in</span><b>${GBP.format(tot.income)}</b></div>
+        <div class="kv"><span>Spent</span><b>${GBP.format(tot.spent)}</b></div>
+        <div class="kv"><span>Left over</span><b class="${left < 0 ? 'dn' : ''}">${left < 0 ? '−' : ''}${GBP.format(Math.abs(left))}</b></div>
+        ${tot.saved ? `<div class="kv"><span>Moved to savings & investments</span><b>${GBP.format(tot.saved)}</b></div>` : ''}
+      </div>
+      ${partial ? `<p class="muted small">Statements imported up to ${fmtDate(newest)}.</p>` : ''}
+    </div>
+    <div class="card">
+      <h2>Where it went</h2>
+      <p class="sub">Tap a category to see its transactions.</p>
+      ${groups || sortRow ? groups + sortRow : '<p class="muted" style="margin:0">No spending this month.</p>'}
+    </div>
+    <div class="card" id="sp-list">
+      <div class="rowhead" style="margin-bottom:6px"><h2>Transactions</h2><span class="muted" style="font-size:.84rem;font-weight:600">${shown.length} of ${rows.length}</span></div>
+      <div class="chips" role="group" aria-label="Show">${chips}</div>
+      ${list || '<p class="muted" style="margin:8px 0 4px">Nothing here this month.</p>'}
+      ${shown.length > limit ? `<button class="btn ghost small" data-spall style="margin-top:12px">Show all ${shown.length}</button>` : ''}
+      <p class="muted small">Tap a transaction to move it to another category.</p>
+    </div>`;
+  $$('[data-mon]', el).forEach(b => b.onclick = () => { ui.spMonth = addMonths(ym, +b.dataset.mon); ui.spAll = false; renderSpending(); });
+  const toList = () => { const l = $('#sp-list'); if (l) l.scrollIntoView({ block: 'start', behavior: 'smooth' }); };
+  $$('[data-spf]', el).forEach(b => b.onclick = () => { ui.spFilter = b.dataset.spf; ui.spAll = false; renderSpending(); if (b.classList.contains('pill')) toList(); });
+  $$('[data-spcat]', el).forEach(b => b.onclick = () => {
+    const k = b.dataset.spcat ? 'cat:' + b.dataset.spcat : 'sort';
+    ui.spFilter = ui.spFilter === k ? 'all' : k; ui.spAll = false; renderSpending(); if (ui.spFilter !== 'all') toList();
+  });
+  const all = $('[data-spall]', el); if (all) all.onclick = () => { ui.spAll = true; renderSpending(); };
+  $$('[data-sptx]', el).forEach(b => b.onclick = () => openCatPicker(rows.find(t => t.id === b.dataset.sptx)));
+}
+
+// Move one transaction to another category, optionally for every payment to this payee (a rule).
+function openCatPicker(t) {
+  if (!t) return;
+  const a = acctById(t.acct);
+  let pick = t.cat;
+  const words = Core.payeeWords(t.n) || Core.norm(t.n).slice(0, 40);
+  const opts = CAT_GROUPS.map(([g, label]) => `<h3 class="grp">${label}</h3><div class="opts">${cats().filter(c => c.group === g).map(c => `<button type="button" data-pick="${c.id}" aria-pressed="${c.id === pick}">${esc(c.name)}</button>`).join('')}</div>`).join('');
+  openSheet(`<h2 id="sheet-title">${esc(t.n || 'No description')}</h2>
+    <p class="muted" style="margin:2px 0 0;font-weight:600">${amtText(t.a, a.cur)} · ${fmtDate(t.d, true)} · ${esc(fullName(a))}</p>
+    <div class="why">${t.cat ? `Now in <b>${esc(catName(t.cat))}</b>. ` : '<b>Not sorted yet.</b> '}${whyText(t, t.r)}.</div>
+    <div class="catpick" role="group" aria-label="Category">${opts}</div>
+    ${words ? `<label class="tick" style="border-top:0"><input type="checkbox" id="cp-always"><span>Always for this payee<small>Saves a rule, so future payments go here too</small></span><span></span></label>
+    <div id="cp-words-wrap" hidden><label class="lbl" for="cp-words" style="margin-top:2px">Payee includes</label><input class="inp" id="cp-words" maxlength="40" value="${esc(words)}" autocomplete="off" autocapitalize="characters"></div>` : ''}
+    <div class="actions"><button class="btn ghost" id="cp-cancel">Cancel</button><button class="btn" id="cp-save">Save</button></div>
+    ${t.k ? '<button class="linkbtn" id="cp-auto" style="margin-top:6px">Let the app choose again</button>' : ''}`);
+  $$('[data-pick]').forEach(b => b.onclick = () => { pick = b.dataset.pick; $$('[data-pick]').forEach(x => x.setAttribute('aria-pressed', x.dataset.pick === pick)); });
+  const al = $('#cp-always'); if (al) al.onchange = () => { $('#cp-words-wrap').hidden = !al.checked; };
+  $('#cp-cancel').onclick = closeSheet;
+  const store = $('#cp-save'), rec = () => S.tx[t.key] && S.tx[t.key][t.id];
+  store.onclick = () => {
+    if (!catById(pick)) { toast('Pick a category'); return; }
+    const always = al && al.checked, has = always ? $('#cp-words').value.trim().replace(/\s+/g, ' ').slice(0, 40) : '';
+    if (always && !Core.norm(has)) { toast('Type a word from the payee'); return; }
+    const x = rec(); if (!x) { closeSheet(); return; }
+    let msg;
+    if (always) {
+      let rule = S.meta.rules.find(r => r.by === 'you' && Core.norm(r.has) === Core.norm(has));
+      if (rule) rule.cat = pick; else { rule = { id: 'r' + rid(), has, cat: pick, by: 'you' }; S.meta.rules.push(rule); }
+      // The rule covers this transaction unless its words don't match it; then pick it by hand as well.
+      if (Core.prepRules([rule])[0].re.test(Core.norm(t.n))) delete x.k; else x.k = pick;
+      saveMeta(); saveTx(t.key);
+      const cl = classify(), n = cl.list.filter(y => cl.res[y.id].rid === rule.id).length;
+      msg = `Rule saved: ${n} transaction${n === 1 ? '' : 's'} in ${catName(pick)}`;
+    } else {
+      if (pick === t.cat && !t.k) { closeSheet(); return; }
+      x.k = pick; saveTx(t.key);
+      msg = `Moved to ${catName(pick)}`;
+    }
+    closeSheet(); toast(msg); renderSpending();
+  };
+  const auto = $('#cp-auto'); if (auto) auto.onclick = () => { const x = rec(); if (x) { delete x.k; saveTx(t.key); } closeSheet(); toast('The app chooses this one again'); renderSpending(); };
 }
 
 // ---------- IMPORT ----------
@@ -2092,6 +2316,7 @@ $('#s-beta-copy').addEventListener('click', e => {
 // ---------- boot ----------
 function render() {
   if (tab === 'overview') renderOverview();
+  else if (tab === 'spending') renderSpending();
   else if (tab === 'update') renderUpdate();
   else if (tab === 'history') renderHistory();
   else renderSettings();
