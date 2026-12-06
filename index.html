@@ -230,6 +230,14 @@ td.desc{white-space:normal;min-width:130px}
 .swatches button{width:30px;height:30px;border-radius:9px;border:0;box-shadow:inset 0 0 0 1px var(--card-edge)}
 .swatches button[aria-pressed="true"]{outline:3px solid var(--ink);outline-offset:2px}
 .bank-ed .linkbtn{margin-left:22px}
+h3.grp{font-size:.8rem;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:16px 0 4px}
+.cat-ed{display:grid;grid-template-columns:1fr auto auto;gap:8px;align-items:center;margin:6px 0 0}
+.cat-ed .cnt{font-size:.82rem;font-weight:700;color:var(--muted);min-width:28px;text-align:right}
+.cat-ed .cat-grp{grid-column:1 / -1}
+.rule-add{display:grid;grid-template-columns:1fr auto;gap:8px;margin:0 0 6px}
+.rule-add #s-rule-has{grid-column:1 / -1}
+.rule-add .btn{min-height:48px}
+.rule-row b.rule{font-weight:800}
 
 nav.tabs{position:fixed;left:0;right:0;bottom:0;background:var(--surface);border-radius:26px 26px 0 0;padding-bottom:env(safe-area-inset-bottom,0px);z-index:20;box-shadow:0 -4px 20px rgba(29,27,46,.08)}
 nav.tabs .in{max-width:560px;margin:0 auto;display:grid;grid-template-columns:repeat(4,1fr)}
@@ -318,6 +326,25 @@ nav.tabs button[aria-current="page"] span.ic{background:var(--accent);color:var(
       <p class="sub">Each bank holds one or more accounts. Rename them to match yours.</p>
       <div id="s-accts"></div>
       <button class="btn ghost small" id="s-add" style="margin-top:12px">Add a bank</button>
+    </div>
+    <div class="card">
+      <h2>Spending categories</h2>
+      <p class="sub">Every transaction from your imported statements goes into one of these. A Spending tab to see them month by month comes next.</p>
+      <div id="s-cat-sum"></div>
+      <div id="s-cats"></div>
+      <button class="btn ghost small" id="s-cat-add" style="margin-top:12px">Add a category</button>
+    </div>
+    <div class="card">
+      <h2>Rules</h2>
+      <p class="sub">When a payee includes these words, the transaction goes into that category. Your rules come before the built-in ones.</p>
+      <div class="rule-add">
+        <input class="inp" id="s-rule-has" maxlength="40" placeholder="Payee includes, e.g. TFL" aria-label="Payee includes" autocomplete="off" autocapitalize="characters">
+        <select class="inp" id="s-rule-cat" aria-label="Category for this rule"></select>
+        <button class="btn small" id="s-rule-go">Add rule</button>
+      </div>
+      <div id="s-rules"></div>
+      <div id="s-tosort"></div>
+      <details style="margin-top:10px"><summary class="linkbtn" style="cursor:pointer" id="s-built-sum">Built-in rules</summary><div id="s-built" class="muted small" style="margin:6px 0 0"></div></details>
     </div>
     <div class="card">
       <h2>Danish kroner</h2>
@@ -473,6 +500,7 @@ const Core = (() => {
       desc: find(/^name$|^(transaction )?description$|^tekst$|^narrative|^details|^payee|description|tekst/i),
       desc2: -1,
       category: find(/^category$|^kategori/i),
+      type: find(/^type$|^transaction type$/i),
       moneyIn: find(/money in|paid in|credit|indbetal|ind$/i),
       moneyOut: find(/money out|paid out|debit|udbetal|ud$/i),
     };
@@ -535,6 +563,7 @@ const Core = (() => {
         balance: isFinite(balance) ? balance : NaN,
         desc: (desc || '').replace(/\s+/g, ' ').trim().slice(0, 140),
         category: map.category > -1 ? (r[map.category] || '') : '',
+        type: map.type > -1 ? (r[map.type] || '').trim().slice(0, 40) : '',
       });
     }
     return finalizeTxns(out);
@@ -664,7 +693,84 @@ const Core = (() => {
     return res;
   }
 
-  return { parseNum, parseDate, parseCSV, analyzeCSV, buildTxns, applyAnchor, dailyClosing, analyzePDF, hashStr };
+  // ---------- spending categories ----------
+  // Payees are compared in capitals with punctuation as spaces, so "TfL.gov.uk/cp" reads "TFL GOV UK CP".
+  const norm = s => String(s || '').toUpperCase().replace(/['’]/g, '').replace(/[^\p{L}\p{N}&]+/gu, ' ').trim();
+
+  // Monzo's own categories, matched to SVJ's. "General" and "Transfers" are left for a rule or Claude to sort.
+  const BANK_CATS = {
+    'eating out': 'eating', groceries: 'groceries', shopping: 'shopping', bills: 'bills', transport: 'commute',
+    entertainment: 'goingout', 'personal care': 'personal', expenses: 'work', holidays: 'other', family: 'other',
+    gifts: 'other', charity: 'other', cash: 'other', income: 'income', savings: 'saving',
+  };
+
+  // Built-in rules for common UK payees. Mostly for Chase, whose statements have no categories.
+  // Your own rules and Claude's always come first.
+  const STARTER_RULES = [
+    ['commute', 'TFL', 'TRANSPORT FOR LONDON'],
+    ['groceries', 'TESCO', 'SAINSBURY', 'ASDA', 'LIDL', 'ALDI', 'MORRISONS', 'WAITROSE', 'CO OP', 'OCADO'],
+    ['phone', 'TESCO MOBILE', 'VODAFONE', 'GIFFGAFF', 'VIRGIN MEDIA', 'O2', 'LEBARA', 'LYCAMOBILE', 'HYPEROPTIC', 'COMMUNITY FIBRE'],
+    ['subs', 'NETFLIX', 'SPOTIFY', 'DISNEY PLUS', 'DISNEYPLUS', 'AMAZON PRIME', 'PRIME VIDEO', 'APPLE COM BILL', 'YOUTUBE PREMIUM', 'GOOGLE ONE', 'NOWTV', 'AUDIBLE', 'PROTON', 'CLAUDE AI', 'ANTHROPIC', 'OPENAI'],
+    ['bills', 'BRITISH GAS', 'OCTOPUS ENERGY', 'EDF', 'OVO', 'E ON', 'THAMES WATER', 'AFFINITY WATER', 'COUNCIL TAX', 'TV LICENCE'],
+    ['eating', 'DELIVEROO', 'UBER EATS', 'JUST EAT', 'GREGGS', 'PRET A MANGER', 'STARBUCKS', 'COSTA', 'MCDONALDS', 'NANDOS', 'KFC'],
+    ['work', 'SCREWFIX', 'TOOLSTATION', 'WICKES', 'B&Q', 'B & Q', 'TRAVIS PERKINS', 'JEWSON', 'SELCO', 'HOWDENS', 'BUILDBASE'],
+    ['shopping', 'AMAZON', 'AMZN', 'AMZNMKTPLACE', 'ARGOS', 'IKEA', 'EBAY', 'PRIMARK'],
+    ['personal', 'BOOTS', 'SUPERDRUG'],
+    ['saving', 'TRADING 212', 'TRADING212'],
+  ].flatMap(([cat, ...words]) => words.map(has => ({ has, cat, by: 'app' })));
+
+  // A rule matches whole words in the payee, and a plural S is fine: "TESCO" matches "Tesco Stores 3241"
+  // but not "Tescotti". Your rules come first, then Claude's, then the built-in ones; the longest match wins.
+  function prepRules(rules) {
+    const tier = { you: 0, claude: 1, app: 2 };
+    return rules.map(r => ({ ...r, p: norm(r.has) })).filter(r => r.p)
+      .map(r => ({ ...r, re: new RegExp('(^| )' + r.p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + 'S?( |$)') }))
+      .sort((a, b) => (tier[a.by] ?? 3) - (tier[b.by] ?? 3) || b.p.length - a.p.length);
+  }
+
+  // t: { n: payee, a: amount, c: bank's category, y: type, k: category picked by hand }
+  function categorize(t, rules, valid) {
+    const ok = c => !!c && valid.has(c);
+    if (ok(t.k)) return { cat: t.k, by: 'you' };
+    const d = norm(t.n);
+    for (const r of rules) if (ok(r.cat) && r.re.test(d)) return { cat: r.cat, by: r.by, rule: r.has, rid: r.id };
+    const bc = BANK_CATS[String(t.c || '').trim().toLowerCase()];
+    if (ok(bc)) return { cat: bc, by: 'bank' };
+    if (t.a > 0 && !/refund/i.test(t.y || '') && ok('income')) return { cat: 'income', by: 'in' };
+    return { cat: '', by: '' };
+  }
+
+  // Money moved between your own accounts: the same amount leaving one account and arriving in another
+  // within a few days. Card payments never count. list: [{ id, acct, d, a, y }]. Returns { id: partner id }.
+  const dayNum = s => Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5;
+  function pairTransfers(list, days = 3) {
+    const NOT = /card|purchase|contactless|refund/i;
+    const ins = {};
+    list.forEach(t => { if (t.a > 0 && !NOT.test(t.y || '')) (ins[t.a.toFixed(2)] = ins[t.a.toFixed(2)] || []).push(t); });
+    const cands = [];
+    list.forEach(o => {
+      if (!(o.a < 0) || NOT.test(o.y || '')) return;
+      (ins[(-o.a).toFixed(2)] || []).forEach(i => {
+        if (i.acct === o.acct) return;
+        const gap = Math.abs(dayNum(i.d) - dayNum(o.d));
+        if (gap <= days) cands.push({ o, i, gap });
+      });
+    });
+    cands.sort((x, y) => x.gap - y.gap || (x.o.d < y.o.d ? -1 : x.o.d > y.o.d ? 1 : 0));
+    const pair = {};
+    cands.forEach(({ o, i }) => { if (pair[o.id] || pair[i.id]) return; pair[o.id] = i.id; pair[i.id] = o.id; });
+    return pair;
+  }
+
+  // A short payee name to start a rule from: "TESCO STORES 3241 LONDON GB" gives "TESCO STORES".
+  const PLACES = new Set(['GB', 'GBR', 'UK', 'LONDON', 'LDN']);
+  function payeeWords(desc) {
+    const w = norm(String(desc || '').split('*')[0]).split(' ').filter(x => x && !/\d/.test(x) && !PLACES.has(x));
+    return (w[1] && w[1].length > 1 ? w.slice(0, 2) : w.slice(0, 1)).join(' ');
+  }
+
+  return { parseNum, parseDate, parseCSV, analyzeCSV, buildTxns, applyAnchor, dailyClosing, analyzePDF, hashStr,
+    norm, BANK_CATS, STARTER_RULES, prepRules, categorize, pairTransfers, payeeWords };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 </script><script>
@@ -697,7 +803,7 @@ const cardInk = c => LIGHT_CARDS.includes(c) ? '#1D1B2E' : '#FFFFFF';
 // the main app. It keeps its own data on the phone (see SVJ BETA below) and says "Beta" on every screen.
 const BETA = /\/svj-beta(\/|$)/i.test(location.pathname);
 const BETA_TAG = BETA ? '<span class="beta-tag">Beta</span>' : '';
-const APP_VERSION = '2.6.0';
+const APP_VERSION = '2.7.0';
 document.getElementById('app-ver').textContent = `SVJ${BETA ? ' Beta' : ''} v${APP_VERSION}`;
 if (BETA) { document.title = 'SVJ Beta'; $$('#v-update h1, #v-history h1, #v-settings h1').forEach(h => h.insertAdjacentHTML('beforeend', BETA_TAG)); }
 const DEFAULT_BANKS = [
@@ -715,7 +821,26 @@ const DEFAULT_ACCOUNTS = [
   { id: 'dk', bank: 'b-dk', name: 'Account', cur: 'DKK', kind: 'bank' },
   { id: 'isa', bank: 'b-t212', name: 'Stocks & Shares ISA', cur: 'GBP', kind: 'investment' },
 ];
-const fresh = () => ({ meta: { v: 2, banks: DEFAULT_BANKS.map(b => ({ ...b })), accounts: DEFAULT_ACCOUNTS.map(a => ({ ...a })), dkkRate: 0.1147, rateDate: '2026-10-04', rateAuto: true, name: '', since: today(), imports: [] }, bal: {}, tx: {}, tr: {} });
+// Spending categories. Ids never change; names can. "out" ones don't count as spending.
+const CAT_GROUPS = [['regular', 'Regular'], ['everyday', 'Everyday'], ['out', 'Not counted as spending']];
+const DEFAULT_CATS = [
+  { id: 'rent', name: 'Rent', group: 'regular' },
+  { id: 'bills', name: 'Bills', group: 'regular' },
+  { id: 'phone', name: 'Phone & internet', group: 'regular' },
+  { id: 'subs', name: 'Subscriptions', group: 'regular' },
+  { id: 'commute', name: 'Commute', group: 'regular' },
+  { id: 'groceries', name: 'Groceries', group: 'everyday' },
+  { id: 'eating', name: 'Eating out', group: 'everyday' },
+  { id: 'shopping', name: 'Shopping', group: 'everyday' },
+  { id: 'goingout', name: 'Going out', group: 'everyday' },
+  { id: 'work', name: 'Work & tools', group: 'everyday' },
+  { id: 'personal', name: 'Personal', group: 'everyday' },
+  { id: 'other', name: 'Other', group: 'everyday' },
+  { id: 'income', name: 'Income', group: 'out' },
+  { id: 'between', name: 'Between my accounts', group: 'out' },
+  { id: 'saving', name: 'Savings & investments', group: 'out' },
+];
+const fresh = () => ({ meta: { v: 2, banks: DEFAULT_BANKS.map(b => ({ ...b })), accounts: DEFAULT_ACCOUNTS.map(a => ({ ...a })), cats: DEFAULT_CATS.map(c => ({ ...c })), rules: [], dkkRate: 0.1147, rateDate: '2026-10-04', rateAuto: true, name: '', since: today(), imports: [] }, bal: {}, tx: {}, tr: {} });
 // v1 had a flat list of accounts: give each one a bank, keeping account ids so history stays attached.
 const NAMED_COLORS = { chase: '#0F7C6E', monzo: '#1D1B2E', 'uk bank 3': '#E8B23A', 'danish bank': '#D9534F', 'trading 212': '#3B3FB6' };
 const HEX = /^#[0-9a-f]{6}$/i;
@@ -734,6 +859,10 @@ function migrate(st) {
   if (!m.since) { m.since = today(); st._dirty = true; } // first day on this version, for the backup reminder
   if (m.name === undefined) { m.name = Object.values(st.bal || {}).some(x => Object.keys(x).length) ? 'Anders' : ''; st._dirty = true; }
   if (m.rateAuto === undefined) { m.rateAuto = true; st._dirty = true; }
+  // v2.7: spending categories and rules. Built-in categories missing from an older list are added back.
+  if (!Array.isArray(m.cats)) { m.cats = DEFAULT_CATS.map(c => ({ ...c })); st._dirty = true; }
+  else DEFAULT_CATS.forEach(c => { if (!m.cats.some(x => x.id === c.id)) { m.cats.push({ ...c }); st._dirty = true; } });
+  if (!Array.isArray(m.rules)) { m.rules = []; st._dirty = true; }
   if (m.banks && m.accounts.every(a => a.bank)) { if (giveColors(m)) st._dirty = true; return st; }
   m.banks = m.banks || [];
   const known = { chase: ['Chase', 'Current account'], monzo: ['Monzo', 'Current account'], uk3: ['UK bank 3', 'Account'], dk: ['Danish bank', 'Account'], isa: ['Trading 212', 'Stocks & Shares ISA'] };
@@ -1434,6 +1563,65 @@ function openTransfer() {
   };
 }
 
+// ---------- CATEGORIES ----------
+// Each imported transaction gets a spending category, worked out fresh whenever it's needed, so a new or
+// changed rule applies to everything already imported. In order: a category picked by hand, money moved
+// between your own accounts, money moved to investments, your rules, Claude's rules, the built-in rules,
+// the bank's own category (Monzo), and money coming in counts as income. Anything left is "to sort".
+const cats = () => S.meta.cats;
+const catById = id => cats().find(c => c.id === id);
+const catName = id => catById(id)?.name || 'To sort';
+const isBuiltInCat = id => DEFAULT_CATS.some(c => c.id === id);
+// Every stored transaction as one list. S.tx is filed as "<account id>-YYYY-MM".
+function allTx() {
+  const out = [];
+  for (const key in S.tx) {
+    const acct = key.slice(0, -8);
+    for (const id in S.tx[key]) { const t = S.tx[key][id]; out.push({ id, acct, d: t.d, a: t.a, n: t.n, c: t.c, y: t.y, k: t.k }); }
+  }
+  return out;
+}
+// Names of your other banks and accounts, so "Top up from Chase" in Monzo counts as money between your accounts.
+const GENERIC_NAMES = /^(account|current account|new account|new bank|savings?|uk bank \d|danish bank)$/i;
+function ownNames() {
+  const out = [];
+  const add = (name, bank, acct, inv) => {
+    const p = Core.norm(name);
+    if (p.length < 4 || GENERIC_NAMES.test(name.trim())) return;
+    out.push({ re: new RegExp('(^| )' + p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + '( |$)'), bank, acct, cat: inv ? 'saving' : 'between' });
+  };
+  banks().forEach(b => add(b.name, b.id, null, accountsIn(b.id).every(isInv)));
+  accounts().forEach(a => add(a.name, a.bank, a.id, isInv(a)));
+  return out;
+}
+// extra: transactions not saved yet (from an import being checked), so they can pair with saved ones.
+function classify(extra = []) {
+  const list = allTx().concat(extra);
+  const gbp = new Set(accounts().filter(a => a.cur === 'GBP').map(a => a.id));
+  const pair = Core.pairTransfers(list.filter(t => gbp.has(t.acct)));
+  const rules = Core.prepRules([...S.meta.rules, ...Core.STARTER_RULES]);
+  const valid = new Set(cats().map(c => c.id));
+  const own = ownNames();
+  const res = {};
+  list.forEach(t => {
+    if (t.k && valid.has(t.k)) { res[t.id] = { cat: t.k, by: 'you' }; return; }
+    if (pair[t.id]) { res[t.id] = { cat: 'between', by: 'pair', with: pair[t.id] }; return; }
+    if (/pot transfer/i.test(t.y || '')) { res[t.id] = { cat: 'between', by: 'pot' }; return; }
+    if (S.tr['x' + t.id]) { res[t.id] = { cat: 'saving', by: 'invest' }; return; }
+    const bank = acctById(t.acct)?.bank, d = Core.norm(t.n);
+    const o = own.find(x => (x.acct ? x.acct !== t.acct : x.bank !== bank) && x.re.test(d));
+    if (o) { res[t.id] = { cat: o.cat, by: 'own' }; return; }
+    res[t.id] = Core.categorize(t, rules, valid);
+  });
+  return { list, res };
+}
+// How many of the given transactions are sorted, still to sort, and between your own accounts.
+function sortCounts(cl, ids) {
+  const c = { all: 0, sorted: 0, none: 0, between: 0 };
+  ids.forEach(id => { const r = cl.res[id]; if (!r) return; c.all++; if (r.cat) c.sorted++; else c.none++; if (r.cat === 'between') c.between++; });
+  return c;
+}
+
 // ---------- IMPORT ----------
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/';
 let pdfLib = null;
@@ -1500,7 +1688,7 @@ function importPlan() {
   const dates = Object.keys(days).sort();
   const from = r.period?.from || txns[0]?.date, to = r.period?.to || txns[txns.length - 1]?.date;
   const trans = isInv(a) ? [] : spotTransfers(txns, a);
-  return { a, txns, needsAnchor, anchor, days, dates, dupes, from, to, trans };
+  return { a, txns, needsAnchor, anchor, days, dates, dupes, from, to, trans, existing };
 }
 
 const INVEST_WORDS = /trading ?212|\bt212\b|vanguard|freetrade|hargreaves|aj ?bell|interactive investor|nutmeg|moneybox|wealthify|investengine|invest engine|etoro|degiro|nordnet|saxo|lightyear|plum/i;
@@ -1526,7 +1714,17 @@ function importSummary(p) {
   return `${p.from ? `<div class="kv"><span>Period</span><b>${fmtDate(p.from)} to ${fmtDate(p.to, true)}</b></div>` : ''}
       <div class="kv"><span>Transactions</span><b>${p.txns.length}${p.dupes ? ` <span class="muted" style="font-weight:400">(${p.dupes} already imported)</span>` : ''}</b></div>
       ${closingLine}
-      <div class="kv"><span>Daily balances added</span><b>${p.dates.length}</b></div>`;
+      <div class="kv"><span>Daily balances added</span><b>${p.dates.length}</b></div>
+      ${importSortLine(p)}`;
+}
+// How the new transactions in an import would be categorised.
+function importSortLine(p) {
+  const newTx = p.txns.filter(t => !p.existing.has(t.id));
+  if (!newTx.length) return '';
+  const extra = newTx.map(t => ({ id: t.id, acct: p.a.id, d: t.date, a: t.amount, n: t.desc, c: t.category, y: t.type }));
+  const c = sortCounts(classify(extra), extra.map(t => t.id));
+  const more = [c.none ? `${c.none} to sort` : 'all sorted', c.between ? `${c.between} between your accounts` : ''].filter(Boolean).join(', ');
+  return `<div class="kv"><span>Sorted into categories</span><b>${c.sorted} of ${c.all}<br><span class="muted" style="font-weight:400;font-size:.82rem">${more}</span></b></div>`;
 }
 function renderImport() {
   const r = imp, p = importPlan();
@@ -1579,7 +1777,7 @@ function doImport() {
     const k = a.id + '-' + t.date.slice(0, 7);
     S.tx[k] = S.tx[k] || {};
     if (S.tx[k][t.id]) return;
-    S.tx[k][t.id] = { d: t.date, t: t.time || '', a: t.amount, b: isFinite(t.balance) ? t.balance : null, n: t.desc, c: t.category || '', imp: id };
+    S.tx[k][t.id] = { d: t.date, t: t.time || '', a: t.amount, b: isFinite(t.balance) ? t.balance : null, n: t.desc, c: t.category || '', ...(t.type ? { y: t.type } : {}), imp: id };
     touched.add(k); added++;
   });
   S.meta.imports.unshift({ id, acct: a.id, file: imp.file.slice(0, 120), kind: src, from: p.from || p.dates[0], to: p.to || p.dates[p.dates.length - 1], tx: added, days: p.dates.length, at: today() });
@@ -1692,6 +1890,7 @@ function renderSettings() {
   }
   const demo = $('#s-demo');
   demo.hidden = !demoImports().length;
+  renderSpendingSettings();
   const nm = $('#s-name'); if (document.activeElement !== nm) nm.value = S.meta.name || '';
   const r = $('#s-rate'); if (document.activeElement !== r) r.value = S.meta.dkkRate;
   const auto = CAN_FETCH_RATE && S.meta.rateAuto;
@@ -1702,6 +1901,84 @@ function renderSettings() {
     : `Set ${fmtDate(S.meta.rateDate, true)}. Update it now and then from your bank app.`) + ` 1 GBP ≈ ${(1 / S.meta.dkkRate).toFixed(2)} DKK.`;
   setSync();
 }
+// Spending categories and rules.
+function renderSpendingSettings() {
+  const cl = classify();
+  const counts = {}; let none = 0;
+  cl.list.forEach(t => { const c = cl.res[t.id].cat; if (c) counts[c] = (counts[c] || 0) + 1; else none++; });
+  const n = cl.list.length;
+  $('#s-cat-sum').innerHTML = n
+    ? `<div class="kv"><span>Transactions imported</span><b>${n}</b></div><div class="kv"><span>Sorted</span><b>${n - none}</b></div><div class="kv"><span>To sort</span><b>${none}</b></div>`
+    : '<div class="note">Import a Monzo or Chase statement on the Update tab and its transactions are sorted here.</div>';
+  $('#s-cats').innerHTML = CAT_GROUPS.map(([g, label]) => {
+    const list = cats().filter(c => c.group === g);
+    if (!list.length) return '';
+    return `<h3 class="grp">${label}</h3>` + list.map(c => `<div class="cat-ed">
+      <input class="inp" data-cname="${c.id}" value="${esc(c.name)}" aria-label="Category name" maxlength="30">
+      <span class="cnt" title="Transactions">${counts[c.id] || 0}</span>
+      ${isBuiltInCat(c.id) ? '<span></span>' : `<button class="iconbtn" data-crm="${c.id}" aria-label="Remove ${esc(c.name)}">${TRASH}</button>
+      <select class="inp cat-grp" data-cgroup="${c.id}" aria-label="Group for ${esc(c.name)}">${CAT_GROUPS.map(([v, l]) => `<option value="${v}" ${c.group === v ? 'selected' : ''}>${l}</option>`).join('')}</select>`}
+    </div>`).join('');
+  }).join('');
+  // Renames update in place, so the keyboard stays open when tapping into the next name.
+  $$('[data-cname]').forEach(i => i.onchange = () => { const c = catById(i.dataset.cname); c.name = i.value.trim() || c.name; i.value = c.name; saveMeta(); renderRules(classify()); toast('Saved'); });
+  $$('[data-cgroup]').forEach(s => s.onchange = () => { catById(s.dataset.cgroup).group = s.value; saveMeta(); renderSpendingSettings(); toast('Saved'); });
+  $$('[data-crm]').forEach(b => b.onclick = () => {
+    const id = b.dataset.crm, nr = S.meta.rules.filter(r => r.cat === id).length;
+    confirmTap(b, nr ? 'Remove + its rules' : 'Remove', () => {
+      S.meta.cats = cats().filter(c => c.id !== id);
+      S.meta.rules = S.meta.rules.filter(r => r.cat !== id);
+      for (const k in S.tx) { let hit = false; for (const t in S.tx[k]) if (S.tx[k][t].k === id) { delete S.tx[k][t].k; hit = true; } if (hit) saveTx(k); }
+      saveMeta(); renderSpendingSettings();
+    });
+  });
+  renderRules(cl);
+}
+function renderRules(cl) {
+  const sel = $('#s-rule-cat'), cur = sel.value;
+  sel.innerHTML = '<option value="">Category…</option>' + CAT_GROUPS.map(([g, label]) => `<optgroup label="${label}">${cats().filter(c => c.group === g).map(c => `<option value="${c.id}" ${c.id === cur ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</optgroup>`).join('');
+  const hits = {};
+  cl.list.forEach(t => { const r = cl.res[t.id]; if (r.rid) hits[r.rid] = (hits[r.rid] || 0) + 1; });
+  const mine = S.meta.rules.filter(r => r.by === 'you').concat(S.meta.rules.filter(r => r.by !== 'you'));
+  $('#s-rules').innerHTML = mine.length ? mine.map(r => `<div class="hist-row rule-row"><span class="d"><b class="rule">${esc(r.has)}</b> → ${esc(catName(r.cat))}<small>${r.by === 'claude' ? 'From Claude' : 'Yours'}, ${hits[r.id] || 0} transaction${hits[r.id] === 1 ? '' : 's'}</small></span><span></span>
+    <button class="iconbtn" data-rrm="${r.id}" aria-label="Delete the rule for ${esc(r.has)}">${TRASH}</button></div>`).join('')
+    : '<p class="muted small" style="margin:4px 0 0">No rules of your own yet. Add one above, or start from a transaction below.</p>';
+  $$('[data-rrm]').forEach(b => b.onclick = () => confirmTap(b, 'Delete', () => { S.meta.rules = S.meta.rules.filter(r => r.id !== b.dataset.rrm); saveMeta(); renderSpendingSettings(); }));
+  const left = cl.list.filter(t => !cl.res[t.id].cat).sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
+  $('#s-tosort').innerHTML = left.length ? `<h3 class="grp">To sort (${left.length})</h3>` + left.slice(0, 30).map(t => { const a = acctById(t.acct); return `<div class="hist-row"><span class="d">${esc(t.n || 'No description')}<small>${fmtDate(t.d, true)}, ${esc(fullName(a))}</small></span>
+    <b class="${t.a > 0 ? 'up' : ''}">${t.a > 0 ? '+' : ''}${money(t.a, a?.cur)}</b><button class="btn ghost small" data-mk="${esc(t.id)}" aria-label="Make a rule from ${esc(t.n || 'this transaction')}">Rule</button></div>`; }).join('')
+    + (left.length > 30 ? `<p class="muted small">Newest 30 of ${left.length}</p>` : '') : '';
+  $$('[data-mk]').forEach(b => b.onclick = () => {
+    const t = left.find(x => x.id === b.dataset.mk); if (!t) return;
+    const inp = $('#s-rule-has'); inp.value = Core.payeeWords(t.n) || (t.n || '').slice(0, 40);
+    inp.scrollIntoView({ block: 'center', behavior: 'smooth' }); $('#s-rule-cat').focus({ preventScroll: true });
+    toast('Pick a category, then Add rule');
+  });
+  const byCat = {};
+  Core.STARTER_RULES.forEach(r => (byCat[r.cat] = byCat[r.cat] || []).push(r.has));
+  $('#s-built-sum').textContent = `Built-in rules (${Core.STARTER_RULES.length})`;
+  $('#s-built').innerHTML = Object.entries(byCat).map(([c, ws]) => `<p style="margin:0 0 6px"><b>${esc(catName(c))}:</b> ${esc(ws.join(', '))}</p>`).join('');
+}
+$('#s-rule-go').addEventListener('click', () => {
+  const inp = $('#s-rule-has'), has = inp.value.trim().replace(/\s+/g, ' ').slice(0, 40), cat = $('#s-rule-cat').value;
+  if (!Core.norm(has)) { toast('Type a word from the payee, like TFL'); inp.focus(); return; }
+  if (!catById(cat)) { toast('Pick a category for this rule'); $('#s-rule-cat').focus(); return; }
+  let rule = S.meta.rules.find(r => r.by === 'you' && Core.norm(r.has) === Core.norm(has));
+  const updated = !!rule;
+  if (rule) rule.cat = cat; else { rule = { id: 'r' + rid(), has, cat, by: 'you' }; S.meta.rules.push(rule); }
+  saveMeta();
+  inp.value = ''; $('#s-rule-cat').value = '';
+  const cl = classify(), n = cl.list.filter(t => cl.res[t.id].rid === rule.id).length;
+  toast(`${updated ? 'Rule updated' : 'Rule added'}: ${n} transaction${n === 1 ? '' : 's'} in ${catName(cat)}`);
+  renderSpendingSettings();
+});
+$('#s-rule-has').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#s-rule-cat').focus(); } });
+$('#s-cat-add').addEventListener('click', () => {
+  const id = 'c' + rid();
+  S.meta.cats.push({ id, name: 'New category', group: 'everyday' });
+  saveMeta(); renderSpendingSettings();
+  const i = $(`[data-cname="${id}"]`); i.focus(); i.select();
+});
 $('#s-add').addEventListener('click', () => {
   const bid = 'b-' + rid(), id = 'a' + rid();
   S.meta.banks.push({ id: bid, name: 'New bank', color: PALETTE[S.meta.banks.length % PALETTE.length] });
