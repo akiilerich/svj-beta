@@ -292,6 +292,11 @@ h3.grp + .catrow{border-top:0}
 .catpick .opts{display:flex;flex-wrap:wrap;gap:8px}
 .catpick button{border:1.5px solid var(--line2);background:transparent;border-radius:999px;min-height:42px;padding:0 14px;font-weight:700;font-size:.88rem;color:var(--ink)}
 .catpick button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
+.claude-card .actions{margin-top:4px}
+textarea.inp{min-height:132px;resize:vertical;font-size:.86rem;line-height:1.35;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+ol.steps{margin:10px 0 6px;padding-left:22px;font-size:.9rem}
+ol.steps li{margin:4px 0}
+.ar-sum{font-weight:700;margin:12px 0 4px}
 .why{font-size:.84rem;color:var(--muted);background:var(--sunk);border-radius:var(--radius-sm);padding:9px 12px;margin:10px 0 4px}
 .page-h h1{font-size:1.32rem;font-weight:800;margin:0;letter-spacing:-.02em}
 </style>
@@ -379,6 +384,7 @@ h3.grp + .catrow{border-top:0}
       </div>
       <div id="s-rules"></div>
       <div id="s-tosort"></div>
+      <div class="actions" style="flex-wrap:wrap"><button class="btn ghost small" id="s-claude-send">Send to Claude</button><button class="btn ghost small" id="s-claude-add">Add Claude’s rules</button></div>
       <details style="margin-top:10px"><summary class="linkbtn" style="cursor:pointer" id="s-built-sum">Built-in rules</summary><div id="s-built" class="muted small" style="margin:6px 0 0"></div></details>
     </div>
     <div class="card">
@@ -881,8 +887,72 @@ const Core = (() => {
     return out.sort((a, b) => (a.off ? 1 : 0) - (b.off ? 1 : 0) || ((a.next || '') < (b.next || '') ? -1 : (a.next || '') > (b.next || '') ? 1 : 0));
   }
 
+  // ---------- sorting with Claude ----------
+  // "Send to Claude" hands over only what's needed to sort: each payee still to sort, with dates and amounts.
+  // No balances, account names or numbers. Claude replies with rules in the same small format.
+  const SORT_INSTRUCTIONS = [
+    'You are helping sort bank transactions for SVJ, a personal savings and spending app.',
+    'The payees below are ones the app could not put into a category. Write rules that put them into the categories listed.',
+    'A rule is {"has": "WORDS", "cat": "category id", "why": "short reason"}.',
+    '"has" is matched against the payee as whole words, ignoring capitals and punctuation, and a plural S is fine. Use the fewest words that identify the payee; leave out shop numbers, places and reference codes. For example "TESCO" matches "Tesco Stores 3241 London".',
+    'Only use category ids from "categories". Money moved between the owner\'s own accounts goes in "between", money moved to savings or investments in "saving", and money coming in from work in "income".',
+    'Write one rule per payee. If you cannot tell what a payee is, leave it out rather than guess: the owner can sort it by hand.',
+    'Reply with only the JSON: {"app": "svj", "kind": "rules", "version": 1, "rules": [ ... ]}',
+  ];
+  // list: transactions still to sort, [{ d, n, a, cur, y, c }]. cats: [{ id, name, group }]. rules: your and Claude's.
+  function toSortPayload(list, cats, rules, today) {
+    const by = {};
+    list.forEach(t => { const k = payeeWords(t.n) || norm(t.n); if (k) (by[k] = by[k] || []).push(t); });
+    const payees = Object.entries(by).map(([words, ts]) => {
+      ts.sort((a, b) => a.d < b.d ? 1 : a.d > b.d ? -1 : 0);
+      const p = { payee: ts[0].n, words, count: ts.length, money: ts.every(t => t.a > 0) ? 'in' : ts.every(t => t.a < 0) ? 'out' : 'both',
+        recent: ts.slice(0, 5).map(t => ({ date: t.d, amount: t.a, ...(t.cur && t.cur !== 'GBP' ? { currency: t.cur } : {}) })) };
+      const types = [...new Set(ts.map(t => t.y).filter(Boolean))], bank = [...new Set(ts.map(t => t.c).filter(Boolean))];
+      if (types.length) p.type = types.slice(0, 3).join(', ');
+      if (bank.length) p.bank_category = bank.slice(0, 3).join(', ');
+      return p;
+    }).sort((a, b) => b.count - a.count || (a.payee < b.payee ? -1 : 1));
+    return { app: 'svj', kind: 'to-sort', version: 1, exported: today, instructions: SORT_INSTRUCTIONS.join(' '),
+      categories: cats.map(c => ({ id: c.id, name: c.name, group: c.group })),
+      existing_rules: rules.map(r => ({ has: r.has, cat: r.cat })), payees };
+  }
+  // The text to paste into a chat with Claude: the instructions, then the data.
+  const sortPrompt = payload => `${SORT_INSTRUCTIONS.join('\n')}\n\n${JSON.stringify(payload, null, 1)}\n`;
+
+  // Read Claude's reply: a rules file, or a chat reply with the JSON somewhere in it (in a code block or not).
+  // Categories may be given by id or by name. Returns the usable rules and the ones skipped, with why.
+  function readRulesReply(text, cats) {
+    const t = String(text || '').trim();
+    const tries = [];
+    const fence = t.match(/```(?:json)?\s*([\s\S]*?)```/i); if (fence) tries.push(fence[1]);
+    tries.push(t);
+    const a = t.indexOf('{'), b = t.lastIndexOf('}'); if (a > -1 && b > a) tries.push(t.slice(a, b + 1));
+    const c = t.indexOf('['), d = t.lastIndexOf(']'); if (c > -1 && d > c) tries.push(t.slice(c, d + 1));
+    let data = null;
+    for (const s of tries) { try { data = JSON.parse(s); break; } catch (e) {} }
+    if (data === null) return { error: 'Couldn’t find any rules in that. It should be the JSON Claude replied with.' };
+    const list = Array.isArray(data) ? data : Array.isArray(data.rules) ? data.rules : null;
+    if (!list) return { error: 'That has no list of rules in it.' };
+    const byId = {}, byName = {};
+    cats.forEach(x => { byId[x.id] = x.id; byName[norm(x.name)] = x.id; });
+    const rules = [], skipped = [], seen = new Set();
+    list.forEach(r => {
+      const has = String((r && (r.has || r.payee || r.words)) || '').replace(/\s+/g, ' ').trim().slice(0, 40);
+      const raw = String((r && (r.cat || r.category)) || '').trim();
+      const cat = byId[raw] || byName[norm(raw)] || '';
+      const why = String((r && (r.why || r.reason)) || '').replace(/\s+/g, ' ').trim().slice(0, 120);
+      if (!norm(has)) { skipped.push({ has, cat: raw, reason: 'no payee words' }); return; }
+      if (!cat) { skipped.push({ has, cat: raw, reason: raw ? `no category called “${raw}”` : 'no category' }); return; }
+      if (seen.has(norm(has))) { skipped.push({ has, cat: raw, reason: 'a second rule for the same words' }); return; }
+      seen.add(norm(has));
+      rules.push({ has, cat, ...(why ? { why } : {}) });
+    });
+    return { rules, skipped };
+  }
+
   return { parseNum, parseDate, parseCSV, analyzeCSV, buildTxns, applyAnchor, dailyClosing, analyzePDF, hashStr,
-    norm, BANK_CATS, STARTER_RULES, prepRules, categorize, pairTransfers, payeeWords, monthTotals, EVERY, rhythm, findRecurring, nextDate };
+    norm, BANK_CATS, STARTER_RULES, prepRules, categorize, pairTransfers, payeeWords, monthTotals, EVERY, rhythm, findRecurring, nextDate,
+    SORT_INSTRUCTIONS, toSortPayload, sortPrompt, readRulesReply };
 })();
 if (typeof module !== 'undefined') module.exports = Core;
 </script><script>
@@ -915,7 +985,7 @@ const cardInk = c => LIGHT_CARDS.includes(c) ? '#1D1B2E' : '#FFFFFF';
 // the main app. It keeps its own data on the phone (see SVJ BETA below) and says "Beta" on every screen.
 const BETA = /\/svj-beta(\/|$)/i.test(location.pathname);
 const BETA_TAG = BETA ? '<span class="beta-tag">Beta</span>' : '';
-const APP_VERSION = '2.9.0';
+const APP_VERSION = '2.10.0';
 document.getElementById('app-ver').textContent = `SVJ${BETA ? ' Beta' : ''} v${APP_VERSION}`;
 if (BETA) { document.title = 'SVJ Beta'; $$('#v-update h1, #v-history h1, #v-settings h1').forEach(h => h.insertAdjacentHTML('beforeend', BETA_TAG)); }
 const DEFAULT_BANKS = [
@@ -1709,11 +1779,12 @@ function ownNames() {
   return out;
 }
 // extra: transactions not saved yet (from an import being checked), so they can pair with saved ones.
-function classify(extra = []) {
+// withRules: try out a different set of your and Claude's rules (to preview Claude's) without saving them.
+function classify(extra = [], withRules) {
   const list = allTx().concat(extra);
   const gbp = new Set(accounts().filter(a => a.cur === 'GBP').map(a => a.id));
   const pair = Core.pairTransfers(list.filter(t => gbp.has(t.acct)));
-  const rules = Core.prepRules([...S.meta.rules, ...Core.STARTER_RULES]);
+  const rules = Core.prepRules([...(withRules || S.meta.rules), ...Core.STARTER_RULES]);
   const valid = new Set(cats().map(c => c.id));
   const own = ownNames();
   const res = {};
@@ -1849,6 +1920,14 @@ function renderSpending() {
   }).join('');
   const sortRow = tot.toSortN ? `<h3 class="grp">Not sorted yet</h3><button class="catrow sort" data-spcat="" aria-pressed="${ui.spFilter === 'sort'}"><span class="cn">To sort<small>${tot.toSortN}</small></span><b>${GBP.format(tot.toSort)}</b>${bar(tot.toSort)}</button>` : '';
 
+  // Anything still to sort, in any month, can go to Claude.
+  const leftAll = cl.list.filter(t => !cl.res[t.id].cat && acctById(t.acct)).length;
+  const claudeCard = leftAll ? `<div class="card claude-card">
+      <h2>Let Claude sort the rest</h2>
+      <p class="sub">${leftAll} transaction${leftAll === 1 ? '' : 's'} across all months ${leftAll === 1 ? 'has' : 'have'} no category yet. Send them to Claude, then add the rules it sends back.</p>
+      <div class="actions"><button class="btn small" data-tosend>Send to Claude</button><button class="btn ghost small" data-addrules>Add Claude’s rules</button></div>
+    </div>` : '';
+
   // Regular payments: only on the latest month, as they describe what goes out now.
   const regs = ym === last ? regularPayments(cl) : [];
   const regOn = regs.filter(r => !r.off), regOff = regs.filter(r => r.off);
@@ -1901,6 +1980,7 @@ function renderSpending() {
       <p class="sub">Tap a category to see its transactions.</p>
       ${groups || sortRow ? groups + sortRow : '<p class="muted" style="margin:0">No spending this month.</p>'}
     </div>
+    ${claudeCard}
     <div class="card" id="sp-list">
       <div class="rowhead" style="margin-bottom:6px"><h2>Transactions</h2><span class="muted" style="font-size:.84rem;font-weight:600">${shown.length} of ${rows.length}</span></div>
       <div class="chips" role="group" aria-label="Show">${chips}</div>
@@ -1917,6 +1997,8 @@ function renderSpending() {
   });
   const all = $('[data-spall]', el); if (all) all.onclick = () => { ui.spAll = true; renderSpending(); };
   $$('[data-sptx]', el).forEach(b => b.onclick = () => openCatPicker(rows.find(t => t.id === b.dataset.sptx)));
+  const send = $('[data-tosend]', el); if (send) send.onclick = () => openSendToClaude();
+  const addr = $('[data-addrules]', el); if (addr) addr.onclick = () => openAddRules();
   const fold = $('[data-commute]', el); if (fold) fold.onclick = () => { ui.spCommute = !ui.spCommute; renderSpending(); };
   $$('[data-reg]', el).forEach(b => b.onclick = () => openRegular(regOn.find(r => r.key === b.dataset.reg), cl));
   $$('[data-regon]', el).forEach(b => b.onclick = () => { delete S.meta.regular[b.dataset.regon]; saveMeta(); toast('Counted as regular again'); renderSpending(); });
@@ -1969,6 +2051,112 @@ function openCatPicker(t) {
     closeSheet(); if (msg) { toast(msg); renderSpending(); }
   };
   const auto = $('#cp-auto'); if (auto) auto.onclick = () => { const x = rec(); if (x) { delete x.k; saveTx(t.key); } closeSheet(); toast('The app chooses this one again'); renderSpending(); };
+}
+
+// ---------- SORTING WITH CLAUDE ----------
+// Send to Claude: each payee still to sort with its dates and amounts, as text to share or paste into a chat,
+// or as a file for Claude on the home server. Claude replies with rules, which are checked and previewed here.
+async function saveTextFile(filename, data, type = 'application/json') {
+  try {
+    const dl = window.claude && window.claude.use ? await window.claude.use('downloads') : null;
+    if (dl) { await dl.save({ filename, data }); return true; }
+  } catch (e) { if (e && (e.code === 'cancelled' || e.code === 'declined')) return false; }
+  const url = URL.createObjectURL(new Blob([data], { type }));
+  const a = document.createElement('a'); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+  return true;
+}
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch (e) {}
+  try {
+    const ta = document.createElement('textarea'); ta.value = text; ta.setAttribute('readonly', ''); ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select(); const ok = document.execCommand('copy'); ta.remove(); return ok;
+  } catch (e) { return false; }
+}
+function openSendToClaude() {
+  const cl = classify();
+  const left = cl.list.filter(t => !cl.res[t.id].cat && acctById(t.acct));
+  if (!left.length) { toast('Nothing left to sort'); return; }
+  const payload = Core.toSortPayload(left.map(t => ({ d: t.d, n: t.n, a: t.a, cur: acctById(t.acct).cur, y: t.y, c: t.c })), cats(), S.meta.rules, today());
+  const text = Core.sortPrompt(payload);
+  const canShare = !!navigator.share && !window.claude;
+  openSheet(`<h2 id="sheet-title">Send to Claude</h2>
+    <p class="muted" style="margin:4px 0 0">${left.length} transaction${left.length === 1 ? '' : 's'} from ${payload.payees.length} payee${payload.payees.length === 1 ? '' : 's'} still need${payload.payees.length === 1 ? 's' : ''} a category. Claude gets each payee with its dates and amounts, and nothing else: no balances, account names or numbers.</p>
+    <ol class="steps"><li>${canShare ? 'Share or copy' : 'Copy'} it into a chat with Claude, or download the file for Claude on your server.</li><li>Claude replies with rules.</li><li>Copy the reply (or save its file), then tap <b>Add Claude’s rules</b>.</li></ol>
+    <div class="actions" style="flex-wrap:wrap">${canShare ? '<button class="btn" id="sc-share">Share</button>' : ''}<button class="btn${canShare ? ' ghost' : ''}" id="sc-copy">Copy</button><button class="btn ghost" id="sc-file">Download file</button></div>
+    <button class="linkbtn" id="sc-next" style="margin-top:6px">Add Claude’s rules</button>`);
+  const sh = $('#sc-share'); if (sh) sh.onclick = () => navigator.share({ title: 'SVJ: payees to sort', text }).catch(() => {});
+  $('#sc-copy').onclick = async () => toast(await copyText(text) ? 'Copied. Paste it into a chat with Claude.' : 'Couldn’t copy. Try Download file instead.');
+  $('#sc-file').onclick = async () => { if (await saveTextFile(`svj-to-sort-${today()}.json`, JSON.stringify(payload, null, 1))) toast('Saved to Downloads'); };
+  $('#sc-next').onclick = () => openAddRules();
+}
+function openAddRules() {
+  openSheet(`<h2 id="sheet-title">Add Claude’s rules</h2>
+    <p class="muted" style="margin:4px 0 10px">Paste Claude’s reply, or choose the file it made. You’ll see what changes before anything is saved.</p>
+    <textarea class="inp" id="ar-text" placeholder="Paste Claude’s reply here" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Claude’s reply"></textarea>
+    <div class="actions"><label class="btn ghost" style="cursor:pointer;position:relative">Choose file<input type="file" id="ar-file" accept=".json,.txt,application/json,text/plain" style="position:absolute;width:1px;height:1px;opacity:0"></label><button class="btn" id="ar-check">Check</button></div>`);
+  const check = text => {
+    const r = Core.readRulesReply(text, cats());
+    if (r.error) { toast(r.error); return; }
+    if (!r.rules.length) { toast(r.skipped.length ? 'None of those rules can be used' : 'That has no rules in it'); return; }
+    previewRules(r);
+  };
+  $('#ar-check').onclick = () => check($('#ar-text').value);
+  $('#ar-file').onchange = async e => { const f = e.target.files[0]; e.target.value = ''; if (f) check(await f.text()); };
+}
+// Claude's rules replace any of Claude's for the same words; a rule of yours for the same words stays and wins.
+function withClaudeRules(rules) {
+  const keys = new Set(rules.map(r => Core.norm(r.has)));
+  return S.meta.rules.filter(r => !(r.by === 'claude' && keys.has(Core.norm(r.has)))).concat(rules);
+}
+function previewRules(r) {
+  const before = classify();
+  const mine = new Set(S.meta.rules.filter(x => x.by === 'you').map(x => Core.norm(x.has)));
+  const cands = r.rules.map((x, i) => ({ ...x, id: 'try' + i, by: 'claude', ok: !mine.has(Core.norm(x.has)) }));
+  const skipped = r.skipped.concat(cands.filter(x => !x.ok).map(x => ({ has: x.has, reason: 'you already have a rule for these words' })));
+  const usable = cands.filter(x => x.ok);
+  if (!usable.length) { toast('You already have rules for all of those'); return; }
+  const after = classify([], withClaudeRules(usable));
+  const stats = {};
+  after.list.forEach(t => {
+    const a = after.res[t.id], b = before.res[t.id];
+    if (!a.rid || !a.rid.startsWith('try')) return;
+    const s0 = stats[a.rid] = stats[a.rid] || { sorts: 0, moves: {}, n: 0 };
+    s0.n++;
+    if (!b.cat) s0.sorts++; else if (b.cat !== a.cat) s0.moves[b.cat] = (s0.moves[b.cat] || 0) + 1;
+  });
+  const leftBefore = before.list.filter(t => !before.res[t.id].cat && acctById(t.acct)).length;
+  const line = x => {
+    const st = stats[x.id] || { sorts: 0, moves: {}, n: 0 };
+    const moved = Object.entries(st.moves).map(([c, n]) => `moves ${n} from ${catName(c)}`).join(', ');
+    const what = st.n ? [st.sorts ? `sorts ${st.sorts}` : '', moved].filter(Boolean).join(', ') || `${st.n} already there` : 'matches nothing yet';
+    return `<label class="tick"><input type="checkbox" data-ar="${x.id}" checked><span>${esc(x.has)} → ${esc(catName(x.cat))}<small>${what}${x.why ? ` · ${esc(x.why)}` : ''}</small></span><b>${st.n}</b></label>`;
+  };
+  openSheet(`<h2 id="sheet-title">Claude’s rules</h2>
+    <p class="muted" style="margin:4px 0 0">Untick any you don’t want. Your own rules always come first.</p>
+    <p class="ar-sum" id="ar-sum"></p>
+    ${usable.map(line).join('')}
+    ${skipped.length ? `<p class="muted small">Skipped: ${skipped.map(x => `${esc(x.has || '(no words)')} (${esc(x.reason)})`).join('; ')}.</p>` : ''}
+    <div class="actions"><button class="btn ghost" id="ar-cancel">Cancel</button><button class="btn" id="ar-go"></button></div>`);
+  const ticked = () => usable.filter(x => $(`[data-ar="${x.id}"]`).checked);
+  const sum = () => {
+    const on = ticked(), cl = classify([], withClaudeRules(on));
+    const left = cl.list.filter(t => !cl.res[t.id].cat && acctById(t.acct)).length;
+    $('#ar-sum').textContent = `Sorts ${leftBefore - left} of the ${leftBefore} transaction${leftBefore === 1 ? '' : 's'} still to sort.`;
+    const go = $('#ar-go'); go.textContent = on.length ? `Add ${on.length} rule${on.length === 1 ? '' : 's'}` : 'Add rules'; go.disabled = !on.length;
+    return leftBefore - left;
+  };
+  sum();
+  $$('[data-ar]').forEach(c => c.onchange = sum);
+  $('#ar-cancel').onclick = closeSheet;
+  $('#ar-go').onclick = () => {
+    const on = ticked(); if (!on.length) return;
+    const n = sum();
+    S.meta.rules = withClaudeRules(on.map(x => ({ id: 'c' + rid(), has: x.has, cat: x.cat, by: 'claude', ...(x.why ? { why: x.why } : {}), at: today() })));
+    saveMeta(); closeSheet();
+    toast(`Added ${on.length} rule${on.length === 1 ? '' : 's'} from Claude: ${n} transaction${n === 1 ? '' : 's'} sorted`);
+    render();
+  };
 }
 
 // ---------- IMPORT ----------
@@ -2289,7 +2477,7 @@ function renderRules(cl) {
   const hits = {};
   cl.list.forEach(t => { const r = cl.res[t.id]; if (r.rid) hits[r.rid] = (hits[r.rid] || 0) + 1; });
   const mine = S.meta.rules.filter(r => r.by === 'you').concat(S.meta.rules.filter(r => r.by !== 'you'));
-  $('#s-rules').innerHTML = mine.length ? mine.map(r => `<div class="hist-row rule-row"><span class="d"><b class="rule">${esc(r.has)}</b> → ${esc(catName(r.cat))}<small>${r.by === 'claude' ? 'From Claude' : 'Yours'}, ${hits[r.id] || 0} transaction${hits[r.id] === 1 ? '' : 's'}</small></span><span></span>
+  $('#s-rules').innerHTML = mine.length ? mine.map(r => `<div class="hist-row rule-row"><span class="d"><b class="rule">${esc(r.has)}</b> → ${esc(catName(r.cat))}<small>${r.by === 'claude' ? 'From Claude' : 'Yours'}, ${hits[r.id] || 0} transaction${hits[r.id] === 1 ? '' : 's'}${r.why ? ` · ${esc(r.why)}` : ''}</small></span><span></span>
     <button class="iconbtn" data-rrm="${r.id}" aria-label="Delete the rule for ${esc(r.has)}">${TRASH}</button></div>`).join('')
     : '<p class="muted small" style="margin:4px 0 0">No rules of your own yet. Add one above, or start from a transaction below.</p>';
   $$('[data-rrm]').forEach(b => b.onclick = () => confirmTap(b, 'Delete', () => { S.meta.rules = S.meta.rules.filter(r => r.id !== b.dataset.rrm); saveMeta(); renderSpendingSettings(); }));
@@ -2321,6 +2509,8 @@ $('#s-rule-go').addEventListener('click', () => {
   toast(`${updated ? 'Rule updated' : 'Rule added'}: ${n} transaction${n === 1 ? '' : 's'} in ${catName(cat)}`);
   renderSpendingSettings();
 });
+$('#s-claude-send').addEventListener('click', () => openSendToClaude());
+$('#s-claude-add').addEventListener('click', () => openAddRules());
 $('#s-rule-has').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); $('#s-rule-cat').focus(); } });
 $('#s-cat-add').addEventListener('click', () => {
   const id = 'c' + rid();
